@@ -61,3 +61,5 @@ curl -sS http://localhost:8000/sessions/REPLACE_WITH_TRANSACTION_ID
 The session starts at 10,000 Wh, reports 12,000 Wh and stops at 13,500 Wh, so the result is 3,500 Wh. The session service owns session and meter tables and is called synchronously by the gateway; both services currently share one PostgreSQL server and demo credentials. See [session design](docs/session-slice.md) for the supported protocol, retry limitations and validation rules.
 
 You can also query the 100 most recent sessions for a station at `GET /stations/{station_id}/sessions`.
+
+Internal gateway-to-session writes retry once with a transactionally stored operation ID; this does not identify a charger retry after a lost OCPP response. See [session design](docs/session-slice.md) for the recovery boundary.

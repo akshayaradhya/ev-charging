@@ -2,7 +2,7 @@
 
 The station and session services have independent Alembic revision histories in `migrations/station/versions` and `migrations/session/versions`. Each service applies pending revisions during startup, before becoming ready. A PostgreSQL transaction-level advisory lock serializes competing migration runners for the same service; the revision changes and version update commit together. Both services still use the same local database user, so table ownership is not enforced by credentials.
 
-For a fresh database, `docker compose up --build -d` creates both schemas through the migrations. To change a schema, add a new revision to the owning service's history rather than editing an applied revision. Test upgrades using data from the previous schema, including failure and rollback behavior where appropriate. The session `0002` revision adds an index to support station history queries. The initial revisions deliberately do not provide destructive downgrades; restore a tested backup if necessary. Startup migrations are suitable for this local demo; production deployments need their own backup, privileges, migration rollout and locking plan.
+For a fresh database, `docker compose up --build -d` creates both schemas through the migrations. To change a schema, add a new revision to the owning service's history rather than editing an applied revision. Test upgrades using data from the previous schema, including failure and rollback behavior where appropriate. Session revision `0002` adds an index for station history queries; `0003` creates the internal operation ledger used for safe retries. The initial revisions deliberately do not provide destructive downgrades; restore a tested backup if necessary. Startup migrations are suitable for this local demo; production deployments need their own backup, privileges, migration rollout and locking plan.
 
 ## Existing unversioned local database
 
@@ -35,6 +35,6 @@ The previous implementation created tables at startup without recording a schema
    docker compose up --build -d
    ```
 
-   Each baseline operation is separate. If one fails, inspect the database and resolve the issue before continuing; do not remove a version table to force it through. On startup, the session service applies revision `0002` and the app and session service retain their existing data.
+   Each baseline operation is separate. If one fails, inspect the database and resolve the issue before continuing; do not remove a version table to force it through. On startup, the session service applies revisions `0002` and `0003` and the app and session service retain their existing data.
 
-The migration test builds the actual prior table definitions in a uniquely named schema on the isolated test database. It demonstrates that automatic adoption fails, data survives explicit baselining and revision `0002`, a failed revision rolls back, and simultaneous migration attempts are serialized. The live demo database is not modified by that test.
+The migration test builds the actual prior table definitions in a uniquely named schema on the isolated test database. It demonstrates that automatic adoption fails, data survives explicit baselining and revisions `0002` and `0003`, a failed revision rolls back, and simultaneous migration attempts are serialized. The live demo database is not modified by that test.

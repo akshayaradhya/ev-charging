@@ -157,18 +157,27 @@ def resolve_station(identity: str, connector_id: int | None = None) -> UUID | No
 async def session_request(
     method: str, path: str, payload: dict[str, Any] | None = None
 ) -> dict[str, Any]:
-    """Call the session authority with a timeout; never retry an uncertain write."""
-    try:
-        async with httpx.AsyncClient(base_url=SESSION_SERVICE_URL, timeout=5.0) as client:
-            response: httpx.Response = await client.request(method, path, json=payload)
-    except httpx.RequestError as exc:
-        raise InternalError("session service unavailable; outcome may be unknown") from exc
-    if response.status_code >= 500:
-        raise InternalError("session service failed; outcome may be unknown")
-    if response.is_error:
-        raise PropertyConstraintViolationError("session request rejected")
-    body: dict[str, Any] = response.json()
-    return body
+    """Retry one internal request once using the same transactionally stored key.
+
+    The key is generated per gateway call, so it cannot identify charger retries
+    after a lost OCPP response or a reconnect.
+    """
+    operation_id: str = str(uuid4())
+    async with httpx.AsyncClient(base_url=SESSION_SERVICE_URL, timeout=5.0) as client:
+        for _ in range(2):
+            try:
+                response: httpx.Response = await client.request(
+                    method, path, json=payload, headers={"Idempotency-Key": operation_id}
+                )
+            except httpx.RequestError:
+                continue
+            if response.status_code >= 500:
+                continue
+            if response.is_error:
+                raise PropertyConstraintViolationError("session request rejected")
+            body: dict[str, Any] = response.json()
+            return body
+    raise InternalError("session service unavailable; outcome may be unknown")
 
 
 @app.get("/sessions/{transaction_id}")

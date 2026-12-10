@@ -286,3 +286,124 @@ def test_session_across_gateway_and_service_restart() -> None:
         if gateway is not None:
             stop_server(gateway)
         stop_server(service)
+
+
+def test_internal_replay_and_post_commit_failure() -> None:
+    """Recover from hidden committed responses and reject conflicting operation IDs."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    session_port: int = free_port()
+    proxy_port: int = free_port()
+    gateway_port: int = free_port()
+    session_url: str = f"http://127.0.0.1:{session_port}"
+    proxy_url: str = f"http://127.0.0.1:{proxy_port}"
+    gateway_url: str = f"http://127.0.0.1:{gateway_port}"
+    service: subprocess.Popen[bytes] = start_server(session_port, "session_service.main:app")
+    proxy: subprocess.Popen[bytes] | None = None
+    gateway: subprocess.Popen[bytes] | None = None
+    try:
+        proxy = start_server(proxy_port, "tests.fault_proxy:app", session_url=session_url)
+        gateway = start_server(gateway_port, session_url=proxy_url)
+        identity: str = f"retry-{uuid4().hex}"
+        registration: httpx.Response = httpx.post(
+            f"{gateway_url}/stations", json={"identity": identity, "connectors": [1, 2]}
+        )
+        assert registration.status_code == 201
+        station_id: str = registration.json()["id"]
+        result: subprocess.CompletedProcess[str] = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "app.simulator",
+                "--url",
+                f"ws://127.0.0.1:{gateway_port}/ocpp",
+                "--identity",
+                identity,
+                "--hold",
+                "0",
+                "--session",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        assert result.returncode == 0, result.stderr
+        transaction_id: int = int(result.stdout.split("Completed transaction: ")[1].splitlines()[0])
+        sessions: list[dict[str, Any]] = httpx.get(
+            f"{session_url}/stations/{station_id}/sessions"
+        ).json()
+        assert len(sessions) == 1
+        assert sessions[0]["transaction_id"] == transaction_id
+        assert sessions[0]["energy_wh"] == 3500
+        assert len(sessions[0]["readings"]) == 1
+        attempts: dict[str, int] = httpx.get(f"{proxy_url}/_faults").json()
+        assert len(attempts) == 3 and set(attempts.values()) == {2}
+
+        operation_id: str = str(uuid4())
+        headers: dict[str, str] = {"Idempotency-Key": operation_id}
+        payload: dict[str, Any] = {
+            "station_id": station_id,
+            "connector_id": 2,
+            "started_at": "2026-01-01T00:00:00Z",
+            "meter_start_wh": 100,
+        }
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses: list[httpx.Response] = list(
+                pool.map(
+                    lambda _: httpx.post(f"{session_url}/sessions", json=payload, headers=headers),
+                    range(2),
+                )
+            )
+        assert [response.status_code for response in responses] == [201, 201]
+        assert responses[0].json() == responses[1].json()
+        changed: dict[str, Any] = {**payload, "meter_start_wh": 101}
+        assert (
+            httpx.post(f"{session_url}/sessions", json=changed, headers=headers).status_code == 409
+        )
+        active_id: int = responses[0].json()["transaction_id"]
+        stop_headers: dict[str, str] = {"Idempotency-Key": str(uuid4())}
+        stop_payload: dict[str, Any] = {
+            "station_id": station_id,
+            "stopped_at": "2026-01-01T00:01:00Z",
+            "meter_stop_wh": 200,
+        }
+        rejected: httpx.Response = httpx.post(
+            f"{session_url}/sessions/{active_id}/stop",
+            json={**stop_payload, "meter_stop_wh": 99},
+            headers=stop_headers,
+        )
+        assert rejected.status_code == 409
+        # A failed mutation must not reserve the key or persist its partial result.
+        first: httpx.Response = httpx.post(
+            f"{session_url}/sessions/{active_id}/stop", json=stop_payload, headers=stop_headers
+        )
+        assert first.status_code == 200
+        second: httpx.Response = httpx.post(
+            f"{session_url}/sessions/{active_id}/stop", json=stop_payload, headers=stop_headers
+        )
+        assert second.status_code == 200 and first.json() == second.json()
+        old_start: httpx.Response = httpx.post(
+            f"{session_url}/sessions", json=payload, headers=headers
+        )
+        assert old_start.status_code == 201 and old_start.json() == responses[0].json()
+        assert old_start.json()["state"] == "active"
+        assert httpx.get(f"{session_url}/sessions/{active_id}").json()["state"] == "completed"
+        # The request ID also binds the operation and target, not just the payload.
+        assert (
+            httpx.post(
+                f"{session_url}/sessions/{active_id}/stop", json=stop_payload, headers=headers
+            ).status_code
+            == 409
+        )
+        stop_server(service)
+        service = start_server(session_port, "session_service.main:app")
+        replay: httpx.Response = httpx.post(
+            f"{session_url}/sessions/{active_id}/stop", json=stop_payload, headers=stop_headers
+        )
+        assert replay.status_code == 200 and replay.json() == first.json()
+    finally:
+        if gateway is not None:
+            stop_server(gateway)
+        if proxy is not None:
+            stop_server(proxy)
+        stop_server(service)
