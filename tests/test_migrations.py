@@ -112,7 +112,7 @@ def test_upgrade_legacy_schema_without_losing_data(legacy_database: str) -> None
             (session_id,),
         ).fetchone() == (3500,)
         assert conn.execute("SELECT version_num FROM alembic_session_version").fetchone() == (
-            "0002",
+            "0003",
         )
         index: tuple[Any, ...] | None = conn.execute(
             "SELECT to_regclass('session_history_by_station')"

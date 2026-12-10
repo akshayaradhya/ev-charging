@@ -7,16 +7,17 @@ owns its tables and uses database constraints and row locks for session decision
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 import psycopg
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 
 from app.db import connect
 from migrations.runner import migrate
+from session_service.operations import perform_once
 
 
 def initialize() -> None:
@@ -166,18 +167,34 @@ def latest_reading(
 
 
 @app.post("/sessions", status_code=201, response_model=SessionView)
-def start(data: StartSession) -> SessionView:
-    """Commit a start; the partial unique index arbitrates concurrent requests."""
+def start(
+    data: StartSession,
+    operation_id: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
+) -> SessionView:
+    """Commit a start once per internal key; the database arbitrates concurrent starts."""
     try:
         with connect() as conn:
-            row: dict[str, Any] | None = conn.execute(
-                """INSERT INTO charging_sessions
-                   (id, station_id, connector_id, state, started_at, meter_start_wh)
-                   VALUES (%s, %s, %s, 'active', %s, %s) RETURNING *""",
-                (uuid4(), data.station_id, data.connector_id, data.started_at, data.meter_start_wh),
-            ).fetchone()
-            assert row is not None
-            view: SessionView = session_view(conn, row)
+
+            def apply() -> dict[str, Any]:
+                """Create the session and return its original response snapshot."""
+                row: dict[str, Any] | None = conn.execute(
+                    """INSERT INTO charging_sessions
+                       (id, station_id, connector_id, state, started_at, meter_start_wh)
+                       VALUES (%s, %s, %s, 'active', %s, %s) RETURNING *""",
+                    (
+                        uuid4(),
+                        data.station_id,
+                        data.connector_id,
+                        data.started_at,
+                        data.meter_start_wh,
+                    ),
+                ).fetchone()
+                if row is None:
+                    raise RuntimeError("insert did not return a session")
+                return session_view(conn, row).model_dump(mode="json")
+
+            response: dict[str, Any] = perform_once(conn, operation_id, "start", data, apply)
+            view: SessionView = SessionView.model_validate(response)
         return view
     except psycopg.errors.UniqueViolation as exc:
         if exc.diag.constraint_name != "one_active_session_per_connector":
@@ -186,40 +203,65 @@ def start(data: StartSession) -> SessionView:
 
 
 @app.post("/sessions/{transaction_id}/readings", response_model=SessionView)
-def add_readings(transaction_id: int, data: MeterUpdate) -> SessionView:
-    """Atomically append monotonic readings to the matching active transaction."""
+def add_readings(
+    transaction_id: int,
+    data: MeterUpdate,
+    operation_id: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
+) -> SessionView:
+    """Append a batch once per internal key, preserving its original response."""
     with connect() as conn:
-        row: dict[str, Any] = locked_session(conn, transaction_id, data.station_id)
-        if row["connector_id"] != data.connector_id:
-            raise HTTPException(409, "connector does not match transaction")
-        previous_time, previous_value = latest_reading(conn, row)
-        for reading in data.readings:
-            if reading.observed_at < previous_time or reading.energy_wh < previous_value:
-                raise HTTPException(409, "readings must be time-ordered and nondecreasing")
-            conn.execute(
-                "INSERT INTO session_meter_readings (session_id, observed_at, energy_wh) "
-                "VALUES (%s, %s, %s)",
-                (row["id"], reading.observed_at, reading.energy_wh),
-            )
-            previous_time, previous_value = reading.observed_at, reading.energy_wh
-        return session_view(conn, row)
+
+        def apply() -> dict[str, Any]:
+            """Validate and commit the ordered readings as one batch."""
+            row: dict[str, Any] = locked_session(conn, transaction_id, data.station_id)
+            if row["connector_id"] != data.connector_id:
+                raise HTTPException(409, "connector does not match transaction")
+            previous_time, previous_value = latest_reading(conn, row)
+            for reading in data.readings:
+                if reading.observed_at < previous_time or reading.energy_wh < previous_value:
+                    raise HTTPException(409, "readings must be time-ordered and nondecreasing")
+                conn.execute(
+                    "INSERT INTO session_meter_readings (session_id, observed_at, energy_wh) "
+                    "VALUES (%s, %s, %s)",
+                    (row["id"], reading.observed_at, reading.energy_wh),
+                )
+                previous_time, previous_value = reading.observed_at, reading.energy_wh
+            return session_view(conn, row).model_dump(mode="json")
+
+        response: dict[str, Any] = perform_once(
+            conn, operation_id, f"readings:{transaction_id}", data, apply
+        )
+        return SessionView.model_validate(response)
 
 
 @app.post("/sessions/{transaction_id}/stop", response_model=SessionView)
-def stop(transaction_id: int, data: StopSession) -> SessionView:
-    """Commit a stop only when its time and meter do not regress."""
+def stop(
+    transaction_id: int,
+    data: StopSession,
+    operation_id: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
+) -> SessionView:
+    """Commit a stop once per internal key and replay its original response."""
     with connect() as conn:
-        row: dict[str, Any] = locked_session(conn, transaction_id, data.station_id)
-        previous_time, previous_value = latest_reading(conn, row)
-        if data.stopped_at < previous_time or data.meter_stop_wh < previous_value:
-            raise HTTPException(409, "stop must not precede the latest accepted reading")
-        updated: dict[str, Any] | None = conn.execute(
-            """UPDATE charging_sessions SET state = 'completed', stopped_at = %s, meter_stop_wh = %s
-               WHERE id = %s RETURNING *""",
-            (data.stopped_at, data.meter_stop_wh, row["id"]),
-        ).fetchone()
-        assert updated is not None
-        return session_view(conn, updated)
+
+        def apply() -> dict[str, Any]:
+            """Validate and persist the final cumulative meter value."""
+            row: dict[str, Any] = locked_session(conn, transaction_id, data.station_id)
+            previous_time, previous_value = latest_reading(conn, row)
+            if data.stopped_at < previous_time or data.meter_stop_wh < previous_value:
+                raise HTTPException(409, "stop must not precede the latest accepted reading")
+            updated: dict[str, Any] | None = conn.execute(
+                """UPDATE charging_sessions SET state = 'completed', stopped_at = %s,
+                   meter_stop_wh = %s WHERE id = %s RETURNING *""",
+                (data.stopped_at, data.meter_stop_wh, row["id"]),
+            ).fetchone()
+            if updated is None:
+                raise RuntimeError("session disappeared during stop")
+            return session_view(conn, updated).model_dump(mode="json")
+
+        response: dict[str, Any] = perform_once(
+            conn, operation_id, f"stop:{transaction_id}", data, apply
+        )
+        return SessionView.model_validate(response)
 
 
 @app.get("/sessions/{transaction_id}", response_model=SessionView)
