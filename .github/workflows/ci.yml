@@ -16,9 +16,9 @@ jobs:
       - name: Lint, type-check and test against PostgreSQL
         run: >-
           docker compose run --build --rm test sh -c
-          'ruff check app session_service migrations tests &&
-          ruff format --check app session_service migrations tests &&
-          mypy app session_service migrations tests && pytest -q'
+          'ruff check app session_service common migrations tests &&
+          ruff format --check app session_service common migrations tests &&
+          mypy app session_service common migrations tests && pytest -q'
       - name: Stop isolated test services
         if: always()
         run: docker compose --profile test down --volumes --remove-orphans

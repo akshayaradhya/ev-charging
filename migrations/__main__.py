@@ -5,7 +5,7 @@ import os
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
-from sqlalchemy.engine.url import make_url
+from sqlalchemy.engine.url import URL, make_url
 
 from migrations.runner import LOCK_IDS, Service, stamp_legacy
 
@@ -22,7 +22,7 @@ def main() -> None:
     )
     args: argparse.Namespace = parser.parse_args()
     service: Service = args.service
-    url = make_url(os.environ["DATABASE_URL"]).set(drivername="postgresql+psycopg")
+    url: URL = make_url(os.environ["DATABASE_URL"]).set(drivername="postgresql+psycopg")
     engine: Engine = create_engine(url)
     try:
         with engine.begin() as connection:
