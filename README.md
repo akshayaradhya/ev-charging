@@ -8,7 +8,7 @@ For a guided tour of the code, the message sequence and how the pieces fit toget
 
 Prerequisites: Docker and Docker Compose, with access to the Docker daemon and the ability to pull images and Python packages. The API binds to localhost port 8000. Demo credentials and unencrypted traffic are for local use only.
 
-If you have a database from before migrations were introduced, follow the [legacy database upgrade](docs/migrations.md) before starting the updated services. Do not remove the existing volume to upgrade it.
+This baseline requires a fresh database. If you have an existing database from an earlier version, see [database migrations](docs/migrations.md) before starting; it will not be upgraded automatically.
 
 ```sh
 docker compose up --build -d

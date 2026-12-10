@@ -1,11 +1,11 @@
 """Create the session authority's initial tables and uniqueness constraint.
 
-Revision ID: 0001
+Revision ID: session_base_v2
 """
 
 from alembic import op
 
-revision: str = "0001"
+revision: str = "session_base_v2"
 down_revision: str | None = None
 branch_labels: str | None = None
 depends_on: str | None = None
@@ -29,6 +29,16 @@ def upgrade() -> None:
         id BIGSERIAL PRIMARY KEY, session_id UUID NOT NULL REFERENCES charging_sessions(id),
         observed_at TIMESTAMPTZ NOT NULL, received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         energy_wh BIGINT NOT NULL CHECK (energy_wh >= 0)
+    )""")
+    op.execute(
+        "CREATE INDEX session_history_by_station ON charging_sessions "
+        "(station_id, transaction_id DESC)"
+    )
+    op.execute("""CREATE TABLE session_operations (
+        operation_id UUID PRIMARY KEY,
+        request_hash CHAR(64) NOT NULL,
+        response JSONB,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )""")
 
 
