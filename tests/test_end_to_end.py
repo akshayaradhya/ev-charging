@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 from websockets.exceptions import InvalidStatusCode
 from websockets.typing import Subprotocol
 
-from app.db import connect
+from common.db import connect
 
 
 def start_server(
@@ -123,10 +123,19 @@ def test_registered_charger_and_restart() -> None:
                     "before-boot",
                     "SecurityError",
                 ]
+                # Both device metadata fields are required by the OCPP boot schema.
+                for missing_field, payload in (
+                    ("model", {"chargePointVendor": "Test"}),
+                    ("vendor", {"chargePointModel": "Test"}),
+                ):
+                    await connection.send(
+                        json.dumps([2, missing_field, "BootNotification", payload])
+                    )
+                    assert json.loads(await connection.recv())[0:2] == [4, missing_field]
                 charger: ChargePoint = ChargePoint(identity, connection)
                 reader: asyncio.Task[None] = asyncio.create_task(charger.start())
                 try:
-                    boot = await charger.call(
+                    boot: Any = await charger.call(
                         call.BootNotification(charge_point_vendor="Test", charge_point_model="Test")
                     )
                     assert boot.status == "Accepted"

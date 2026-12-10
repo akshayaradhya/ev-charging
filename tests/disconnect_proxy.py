@@ -22,10 +22,14 @@ class DisconnectProxy:
         try:
             raw_headers: bytes = await reader.readuntil(b"\r\n\r\n")
             lines: list[str] = raw_headers.decode("iso-8859-1").split("\r\n")
+            method: str
+            path: str
             method, path, _ = lines[0].split(" ", 2)
             headers: dict[str, str] = {}
             for line in lines[1:]:
                 if line:
+                    name: str
+                    value: str
                     name, value = line.split(":", 1)
                     headers[name.lower()] = value.strip()
             body: bytes = await reader.readexactly(int(headers.get("content-length", "0")))

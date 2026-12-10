@@ -1,0 +1,90 @@
+"""Persist and resolve station observations for the charger gateway."""
+
+from datetime import datetime
+from typing import Any, Literal
+from uuid import UUID
+
+import psycopg
+
+from common.db import connect
+
+
+def register_station(station_id: UUID, identity: str, connectors: list[int]) -> None:
+    """Insert a station and its connectors in one database transaction."""
+    with connect() as conn:
+        conn.execute("INSERT INTO stations (id, identity) VALUES (%s, %s)", (station_id, identity))
+        for connector in connectors:
+            conn.execute(
+                "INSERT INTO connectors (station_id, connector_id) VALUES (%s, %s)",
+                (station_id, connector),
+            )
+
+
+def find_station(station_id: UUID) -> dict[str, Any] | None:
+    """Load a station with its registered connectors, or return None if absent."""
+    with connect() as conn:
+        row: dict[str, Any] | None = conn.execute(
+            "SELECT * FROM stations WHERE id = %s", (station_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        row["connectors"] = conn.execute(
+            """SELECT connector_id, status, error_code, device_timestamp, received_at
+               FROM connectors WHERE station_id = %s ORDER BY connector_id""",
+            (station_id,),
+        ).fetchall()
+    return row
+
+
+def station_exists(identity: str) -> bool:
+    """Check whether an OCPP identity has been registered."""
+    with connect() as conn:
+        return (
+            conn.execute("SELECT 1 FROM stations WHERE identity = %s", (identity,)).fetchone()
+            is not None
+        )
+
+
+def resolve_station(identity: str, connector_id: int | None = None) -> UUID | None:
+    """Resolve a registered identity and optionally its physical connector."""
+    with connect() as conn:
+        row: dict[str, Any] | None = conn.execute(
+            """SELECT s.id FROM stations s WHERE s.identity = %s AND
+               (%s::integer IS NULL OR EXISTS (SELECT 1 FROM connectors c
+               WHERE c.station_id = s.id AND c.connector_id = %s))""",
+            (identity, connector_id, connector_id),
+        ).fetchone()
+        return UUID(str(row["id"])) if row else None
+
+
+def record_connection(identity: str, state: Literal["connected", "disconnected"]) -> None:
+    """Persist the latest transport observation for a registered station."""
+    with connect() as conn:
+        conn.execute(
+            "UPDATE stations SET connection_state = %s, connection_observed_at = now() "
+            "WHERE identity = %s",
+            (state, identity),
+        )
+
+
+def record_boot(identity: str, observed_at: datetime) -> None:
+    """Persist the server's receipt time before accepting the boot."""
+    with connect() as conn:
+        conn.execute(
+            "UPDATE stations SET boot_at = %s WHERE identity = %s", (observed_at, identity)
+        )
+
+
+def record_status(
+    identity: str, connector_id: int, error_code: str, status: str, timestamp: str | None
+) -> bool:
+    """Store the latest received physical connector report, returning whether it exists."""
+    with connect() as conn:
+        result: psycopg.Cursor[dict[str, Any]] = conn.execute(
+            """UPDATE connectors SET status = %s, error_code = %s,
+               device_timestamp = %s, received_at = now()
+               WHERE station_id = (SELECT id FROM stations WHERE identity = %s)
+               AND connector_id = %s""",
+            (status, error_code, timestamp, identity, connector_id),
+        )
+        return result.rowcount == 1

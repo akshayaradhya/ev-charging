@@ -4,6 +4,7 @@ COPY requirements.txt requirements-dev.txt ./
 RUN pip install --no-cache-dir --timeout 120 -r requirements.txt -r requirements-dev.txt
 COPY pyproject.toml ./
 COPY app ./app
+COPY common ./common
 COPY session_service ./session_service
 COPY migrations ./migrations
 COPY tests ./tests

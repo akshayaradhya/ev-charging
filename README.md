@@ -35,7 +35,7 @@ docker compose run --build --rm test
 Run the same static checks and tests configured in GitHub Actions:
 
 ```sh
-docker compose run --build --rm test sh -c 'ruff check app session_service migrations tests && ruff format --check app session_service migrations tests && mypy app session_service migrations tests && pytest -q'
+docker compose run --build --rm test sh -c 'ruff check app session_service common migrations tests && ruff format --check app session_service common migrations tests && mypy app session_service common migrations tests && pytest -q'
 ```
 
 Ruff checks style and common errors; mypy checks the application and tests in strict mode. The OCPP dependency does not publish type information, so calls and decorators at that boundary cannot be checked fully; the narrow exceptions are marked in the code. Type annotations do not replace runtime validation: the API uses Pydantic models for request and response validation. The API schemas and field descriptions are also available at `/docs`.

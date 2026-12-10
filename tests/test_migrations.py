@@ -6,7 +6,7 @@ import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -65,8 +65,8 @@ def legacy_database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
 
 def test_upgrade_legacy_schema_without_losing_data(legacy_database: str) -> None:
     """Reject automatic adoption, baseline explicitly, then apply the next revision."""
-    station_id = uuid4()
-    session_id = uuid4()
+    station_id: UUID = uuid4()
+    session_id: UUID = uuid4()
     with psycopg.connect(legacy_database) as conn:
         conn.execute("INSERT INTO stations (id, identity) VALUES (%s, %s)", (station_id, "legacy"))
         conn.execute(
