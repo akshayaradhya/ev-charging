@@ -7,7 +7,7 @@ from typing import Literal
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Engine
 from sqlalchemy.engine.url import URL, make_url
 
 Service = Literal["station", "session"]
@@ -30,11 +30,3 @@ def migrate(service: Service) -> None:
             command.upgrade(config, "head")
     finally:
         engine.dispose()
-
-
-def stamp_legacy(service: Service, connection: Connection) -> None:
-    """Record the known legacy baseline after an operator has verified its schema."""
-    config: Config = Config()
-    config.set_main_option("script_location", str(MIGRATIONS_ROOT / service))
-    config.attributes["connection"] = connection
-    command.stamp(config, "0001")

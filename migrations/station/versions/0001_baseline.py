@@ -1,11 +1,11 @@
 """Create the station registry and connector observations.
 
-Revision ID: 0001
+Revision ID: station_base_v2
 """
 
 from alembic import op
 
-revision: str = "0001"
+revision: str = "station_base_v2"
 down_revision: str | None = None
 branch_labels: str | None = None
 depends_on: str | None = None
