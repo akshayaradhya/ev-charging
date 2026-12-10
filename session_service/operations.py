@@ -16,6 +16,46 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
 
+def compact_response(
+    conn: psycopg.Connection[dict[str, Any]], result: dict[str, Any]
+) -> dict[str, Any]:
+    """Keep session fields and a reading boundary instead of copying the history.
+
+    Session readings are append-only in this slice. The session row is locked by
+    the caller, so the maximum reading ID identifies exactly the original response.
+    """
+    snapshot: dict[str, Any] = dict(result)
+    snapshot.pop("readings")
+    latest: dict[str, Any] | None = conn.execute(
+        "SELECT MAX(id) AS reading_id FROM session_meter_readings WHERE session_id = %s",
+        (result["id"],),
+    ).fetchone()
+    if latest is None:
+        raise RuntimeError("could not determine reading boundary")
+    return {"snapshot_version": 1, "session": snapshot, "reading_id": latest["reading_id"]}
+
+
+def restore_response(
+    conn: psycopg.Connection[dict[str, Any]], stored: dict[str, Any]
+) -> dict[str, Any]:
+    """Reconstruct a historical response; retain support for pre-existing full snapshots."""
+    if "snapshot_version" not in stored:
+        return stored
+    if stored["snapshot_version"] != 1 or not isinstance(stored.get("session"), dict):
+        raise RuntimeError("unsupported operation response snapshot")
+    session: dict[str, Any] = dict(stored["session"])
+    reading_id: object = stored.get("reading_id")
+    if reading_id is not None and (not isinstance(reading_id, int) or isinstance(reading_id, bool)):
+        raise RuntimeError("invalid operation reading boundary")
+    readings: list[dict[str, Any]] = conn.execute(
+        "SELECT observed_at, received_at, energy_wh FROM session_meter_readings "
+        "WHERE session_id = %s AND id <= %s ORDER BY id",
+        (session["id"], reading_id),
+    ).fetchall()
+    session["readings"] = readings
+    return session
+
+
 def perform_once(
     conn: psycopg.Connection[dict[str, Any]],
     operation_id: UUID | None,
@@ -54,10 +94,10 @@ def perform_once(
         response: object = existing["response"]
         if not isinstance(response, dict):
             raise RuntimeError("committed operation response missing")
-        return dict(response)
+        return restore_response(conn, dict(response))
     result: dict[str, Any] = apply()
     conn.execute(
         "UPDATE session_operations SET response = %s WHERE operation_id = %s",
-        (Jsonb(result), operation_id),
+        (Jsonb(compact_response(conn, result)), operation_id),
     )
     return result
