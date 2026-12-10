@@ -1,0 +1,64 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: charging
+      POSTGRES_USER: charging
+      POSTGRES_PASSWORD: local-only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U charging -d charging"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://charging:local-only@db:5432/charging
+      SESSION_SERVICE_URL: http://session:8001
+    depends_on:
+      db:
+        condition: service_healthy
+      session:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+  session:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://charging:local-only@db:5432/charging
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["uvicorn", "session_service.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health/ready', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  test:
+    build: .
+    profiles: [test]
+    environment:
+      DATABASE_URL: postgresql://charging:local-only@db-test:5432/charging
+    depends_on:
+      db-test:
+        condition: service_healthy
+    command: ["pytest", "-q"]
+  db-test:
+    image: postgres:16
+    profiles: [test]
+    environment:
+      POSTGRES_DB: charging
+      POSTGRES_USER: charging
+      POSTGRES_PASSWORD: local-only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U charging -d charging"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    tmpfs:
+      - /var/lib/postgresql/data
+volumes:
+  pgdata:

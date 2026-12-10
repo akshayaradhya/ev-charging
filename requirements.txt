@@ -1,0 +1,8 @@
+fastapi==0.115.12
+alembic==1.15.2
+uvicorn[standard]==0.34.2
+psycopg[binary]==3.2.9
+ocpp==2.0.0
+websockets==13.1
+httpx==0.28.1
+pytest==8.3.5
