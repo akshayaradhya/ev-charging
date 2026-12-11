@@ -64,24 +64,24 @@ def test_registered_charger_and_restart() -> None:
         port: int = sock.getsockname()[1]
     base: str = f"http://127.0.0.1:{port}"
     ws: str = f"ws://127.0.0.1:{port}/ocpp"
-    identity: str = f"test-{uuid4().hex}"
+    ocpp_identity: str = f"test-{uuid4().hex}"
     process: subprocess.Popen[bytes] = start_server(port)
     try:
         response: httpx.Response = httpx.post(
-            f"{base}/stations", json={"identity": identity, "connectors": [1]}
+            f"{base}/stations", json={"ocpp_identity": ocpp_identity, "connectors": [1]}
         )
         assert response.status_code == 201, response.text
         station_id: str = response.json()["id"]
         assert (
             httpx.post(
-                f"{base}/stations", json={"identity": identity, "connectors": [1]}
+                f"{base}/stations", json={"ocpp_identity": ocpp_identity, "connectors": [1]}
             ).status_code
             == 409
         )
         for invalid in ([0], [1, 1], [2_147_483_648], [True]):
             assert (
                 httpx.post(
-                    f"{base}/stations", json={"identity": uuid4().hex, "connectors": invalid}
+                    f"{base}/stations", json={"ocpp_identity": uuid4().hex, "connectors": invalid}
                 ).status_code
                 == 422
             )
@@ -99,11 +99,11 @@ def test_registered_charger_and_restart() -> None:
             except InvalidStatusCode as exc:
                 assert exc.status_code == 403
             async with websockets.connect(
-                f"{ws}/{identity}", subprotocols=[Subprotocol("ocpp1.6")]
+                f"{ws}/{ocpp_identity}", subprotocols=[Subprotocol("ocpp1.6")]
             ) as connection:
                 try:
                     async with websockets.connect(
-                        f"{ws}/{identity}", subprotocols=[Subprotocol("ocpp1.6")]
+                        f"{ws}/{ocpp_identity}", subprotocols=[Subprotocol("ocpp1.6")]
                     ):
                         raise AssertionError("duplicate charger connected")
                 except InvalidStatusCode as exc:
@@ -132,7 +132,7 @@ def test_registered_charger_and_restart() -> None:
                         json.dumps([2, missing_field, "BootNotification", payload])
                     )
                     assert json.loads(await connection.recv())[0:2] == [4, missing_field]
-                charger: ChargePoint = ChargePoint(identity, connection)
+                charger: ChargePoint = ChargePoint(ocpp_identity, connection)
                 reader: asyncio.Task[None] = asyncio.create_task(charger.start())
                 try:
                     boot: Any = await charger.call(
@@ -175,8 +175,8 @@ def test_registered_charger_and_restart() -> None:
                 "app.simulator",
                 "--url",
                 ws,
-                "--identity",
-                identity,
+                "--ocpp-identity",
+                ocpp_identity,
                 "--hold",
                 "0",
             ],
@@ -189,7 +189,7 @@ def test_registered_charger_and_restart() -> None:
         stop_server(process)
         process = start_server(port)
         state = httpx.get(f"{base}/stations/{station_id}").json()
-        assert state["identity"] == identity
+        assert state["ocpp_identity"] == ocpp_identity
         assert state["connectors"][0]["status"] == "Available"
     finally:
         stop_server(process)
@@ -214,9 +214,9 @@ def test_session_across_gateway_and_service_restart() -> None:
     gateway: subprocess.Popen[bytes] | None = None
     try:
         gateway = start_server(gateway_port, session_url=session_url)
-        identity: str = f"session-{uuid4().hex}"
+        ocpp_identity: str = f"session-{uuid4().hex}"
         registration: httpx.Response = httpx.post(
-            f"{gateway_url}/stations", json={"identity": identity, "connectors": [1, 2]}
+            f"{gateway_url}/stations", json={"ocpp_identity": ocpp_identity, "connectors": [1, 2]}
         )
         assert registration.status_code == 201, registration.text
         station_id: str = registration.json()["id"]
@@ -227,8 +227,8 @@ def test_session_across_gateway_and_service_restart() -> None:
                 "app.simulator",
                 "--url",
                 f"ws://127.0.0.1:{gateway_port}/ocpp",
-                "--identity",
-                identity,
+                "--ocpp-identity",
+                ocpp_identity,
                 "--hold",
                 "0",
                 "--session",
@@ -338,9 +338,9 @@ def test_internal_replay_and_post_commit_failure(failure_mode: str) -> None:
         else:
             proxy = start_server(proxy_port, "tests.fault_proxy:app", session_url=session_url)
         gateway = start_server(gateway_port, session_url=proxy_url)
-        identity: str = f"retry-{uuid4().hex}"
+        ocpp_identity: str = f"retry-{uuid4().hex}"
         registration: httpx.Response = httpx.post(
-            f"{gateway_url}/stations", json={"identity": identity, "connectors": [1, 2]}
+            f"{gateway_url}/stations", json={"ocpp_identity": ocpp_identity, "connectors": [1, 2]}
         )
         assert registration.status_code == 201
         station_id: str = registration.json()["id"]
@@ -351,8 +351,8 @@ def test_internal_replay_and_post_commit_failure(failure_mode: str) -> None:
                 "app.simulator",
                 "--url",
                 f"ws://127.0.0.1:{gateway_port}/ocpp",
-                "--identity",
-                identity,
+                "--ocpp-identity",
+                ocpp_identity,
                 "--hold",
                 "0",
                 "--session",

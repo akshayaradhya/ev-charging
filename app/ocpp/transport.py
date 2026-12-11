@@ -12,30 +12,30 @@ router: APIRouter = APIRouter()
 connections: set[str] = set()
 
 
-@router.websocket("/ocpp/{identity}")
-async def ocpp(socket: WebSocket, identity: str) -> None:
+@router.websocket("/ocpp/{ocpp_identity}")
+async def ocpp(socket: WebSocket, ocpp_identity: str) -> None:
     """Accept one registered local charger and record its connection lifecycle."""
     if "ocpp1.6" not in socket.scope.get("subprotocols", []):
         await socket.close(code=1008)
         return
-    known: bool = await run_in_threadpool(station_exists, identity)
-    if not known or identity in connections:
+    known: bool = await run_in_threadpool(station_exists, ocpp_identity)
+    if not known or ocpp_identity in connections:
         await socket.close(code=1008)
         return
     # No await between the check and reservation: this is atomic in one event loop.
-    connections.add(identity)
+    connections.add(ocpp_identity)
     accepted: bool = False
     try:
         await socket.accept(subprotocol="ocpp1.6")
         accepted = True
-        await run_in_threadpool(record_connection, identity, "connected")
-        charger: Charger = Charger(identity, SocketAdapter(socket))
+        await run_in_threadpool(record_connection, ocpp_identity, "connected")
+        charger: Charger = Charger(ocpp_identity, SocketAdapter(socket))
         await charger.start()
     except WebSocketDisconnect:
         pass
     finally:
         try:
             if accepted:
-                await run_in_threadpool(record_connection, identity, "disconnected")
+                await run_in_threadpool(record_connection, ocpp_identity, "disconnected")
         finally:
-            connections.discard(identity)
+            connections.discard(ocpp_identity)

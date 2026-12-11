@@ -8,10 +8,10 @@ sequenceDiagram
     participant API as Application: HTTP and OCPP
     participant DB as PostgreSQL
     participant Charger as Charger simulator
-    Operator->>API: POST /stations (identity, connectors)
+    Operator->>API: POST /stations (ocpp_identity, connectors)
     API->>DB: Commit station and connectors
     API-->>Operator: Station UUID
-    Charger->>API: WebSocket /ocpp/{identity}, ocpp1.6
+    Charger->>API: WebSocket /ocpp/{ocpp_identity}, ocpp1.6
     API->>DB: Check identity; record connected
     Charger->>API: BootNotification
     API->>DB: Record boot time
@@ -36,7 +36,7 @@ For charging sessions, `app/session_client.py` sends gateway operations to the s
 
 ## Reading the state
 
-`identity` is the charger-supplied OCPP identity; `id` is the platform UUID. A station may have multiple positive connector numbers. Connection state records the last transport observation, while connector status is the last report from the charger. `device_timestamp` comes from the charger when provided; `received_at` is set by the platform. Neither proves the charger is currently available, especially after disconnect or a crash.
+`ocpp_identity` is the charger-supplied OCPP identity; `id` is the platform UUID. A station may have multiple positive connector numbers. Connection state records the last transport observation, while connector status is the last report from the charger. `device_timestamp` comes from the charger when provided; `received_at` is set by the platform. Neither proves the charger is currently available, especially after disconnect or a crash.
 
 In OCPP 1.6, `StatusNotification.errorCode` is a string enum. `NoError` is the defined value meaning that the charger reported no error; it is not the number `0`. The simulator uses the library's `ChargePointErrorCode.no_error` constant, which serializes to `"NoError"`. Connector ID `0` is a different concept: it refers to station-wide status and is outside this slice's supported status handling.
 

@@ -10,13 +10,13 @@ from ocpp.v16.enums import ChargePointErrorCode, ChargePointStatus
 from websockets.typing import Subprotocol
 
 
-async def run(url: str, identity: str, connector: int, hold: float, session: bool) -> None:
+async def run(url: str, ocpp_identity: str, connector: int, hold: float, session: bool) -> None:
     """Connect, report availability, and optionally run one demo transaction."""
     async with websockets.connect(
-        f"{url.rstrip('/')}/{identity}", subprotocols=[Subprotocol("ocpp1.6")]
+        f"{url.rstrip('/')}/{ocpp_identity}", subprotocols=[Subprotocol("ocpp1.6")]
     ) as socket:
         # The OCPP reader must run concurrently to match responses to outgoing calls.
-        charger: ChargePoint = ChargePoint(identity, socket)
+        charger: ChargePoint = ChargePoint(ocpp_identity, socket)
         reader: asyncio.Task[None] = asyncio.create_task(charger.start())
         try:
             boot: object = await charger.call(
@@ -93,12 +93,12 @@ def main() -> None:
     """Parse simulator options and run the asynchronous charger."""
     parser: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="ws://app:8000/ocpp")
-    parser.add_argument("--identity", default="demo-1")
+    parser.add_argument("--ocpp-identity", default="demo-1")
     parser.add_argument("--connector", type=int, default=1)
     parser.add_argument("--hold", type=float, default=30)
     parser.add_argument("--session", action="store_true", help="Run a 3,500 Wh charging session.")
     args: argparse.Namespace = parser.parse_args()
-    asyncio.run(run(args.url, args.identity, args.connector, args.hold, args.session))
+    asyncio.run(run(args.url, args.ocpp_identity, args.connector, args.hold, args.session))
 
 
 if __name__ == "__main__":

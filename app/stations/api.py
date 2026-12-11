@@ -14,13 +14,15 @@ router: APIRouter = APIRouter()
 
 @router.post("/stations", status_code=201, response_model=RegisteredStation)
 def register(data: Registration) -> RegisteredStation:
-    """Atomically register a station and its connectors; reject duplicate identity."""
+    """Atomically register a station and its connectors; reject duplicate OCPP identity."""
     station_id: UUID = uuid4()
     try:
-        register_station(station_id, data.identity, data.connectors)
+        register_station(station_id, data.ocpp_identity, data.connectors)
     except psycopg.errors.UniqueViolation as exc:
-        raise HTTPException(409, "station identity already registered") from exc
-    return RegisteredStation(id=station_id, identity=data.identity, connectors=data.connectors)
+        raise HTTPException(409, "station OCPP identity already registered") from exc
+    return RegisteredStation(
+        id=station_id, ocpp_identity=data.ocpp_identity, connectors=data.connectors
+    )
 
 
 @router.get("/stations/{station_id}", response_model=StationObservation)

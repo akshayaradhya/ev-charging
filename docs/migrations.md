@@ -7,3 +7,5 @@ This baseline replaces the earlier migration history and does not upgrade an exi
 For a disposable local demo whose data you no longer need, `docker compose down -v` deletes the named demo database volume. After that, `docker compose up --build -d` creates a fresh database. **The deletion is irreversible without a backup.** Test containers use a separate temporary database.
 
 For future schema changes, add a new revision to the owning service rather than editing an applied baseline. Test upgrades from the previous revision, including data preservation and failure behavior where appropriate. The initial revisions do not provide destructive downgrades; restore a tested backup if needed. Startup migrations are intended for the local demo; a production deployment needs a separate backup, privileges, migration rollout and locking plan.
+
+The station revision `station_ocpp_id` renames `identity` to `ocpp_identity` without replacing station records or changing their UUIDs. The operator API now uses `ocpp_identity`; clients sending `identity` must update.

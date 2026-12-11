@@ -14,13 +14,13 @@ This baseline requires a fresh database. If you have an existing database from a
 docker compose up --build -d
 curl -sS -X POST http://localhost:8000/stations \
   -H 'Content-Type: application/json' \
-  -d '{"identity":"demo-1","connectors":[1]}'
+  -d '{"ocpp_identity":"demo-1","connectors":[1]}'
 ```
 
 Save the returned `id`, then start the simulator in another terminal (it remains connected for 30 seconds by default):
 
 ```sh
-docker compose run --rm app python -m app.simulator --identity demo-1 --hold 30
+docker compose run --rm app python -m app.simulator --ocpp-identity demo-1 --hold 30
 curl -sS http://localhost:8000/stations/REPLACE_WITH_ID
 ```
 
@@ -49,7 +49,7 @@ This increment does not implement production authentication, encryption, cloud d
 With the stack running and `demo-1` registered as above, run the simulator with a session:
 
 ```sh
-docker compose run --rm app python -m app.simulator --identity demo-1 --hold 0 --session
+docker compose run --rm app python -m app.simulator --ocpp-identity demo-1 --hold 0 --session
 ```
 
 It prints `Completed transaction: <id>`. Query that transaction through the operator API:
