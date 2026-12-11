@@ -9,10 +9,12 @@ import psycopg
 from common.db import connect
 
 
-def register_station(station_id: UUID, identity: str, connectors: list[int]) -> None:
+def register_station(station_id: UUID, ocpp_identity: str, connectors: list[int]) -> None:
     """Insert a station and its connectors in one database transaction."""
     with connect() as conn:
-        conn.execute("INSERT INTO stations (id, identity) VALUES (%s, %s)", (station_id, identity))
+        conn.execute(
+            "INSERT INTO stations (id, ocpp_identity) VALUES (%s, %s)", (station_id, ocpp_identity)
+        )
         for connector in connectors:
             conn.execute(
                 "INSERT INTO connectors (station_id, connector_id) VALUES (%s, %s)",
@@ -36,55 +38,58 @@ def find_station(station_id: UUID) -> dict[str, Any] | None:
     return row
 
 
-def station_exists(identity: str) -> bool:
+def station_exists(ocpp_identity: str) -> bool:
     """Check whether an OCPP identity has been registered."""
     with connect() as conn:
         return (
-            conn.execute("SELECT 1 FROM stations WHERE identity = %s", (identity,)).fetchone()
+            conn.execute(
+                "SELECT 1 FROM stations WHERE ocpp_identity = %s", (ocpp_identity,)
+            ).fetchone()
             is not None
         )
 
 
-def resolve_station(identity: str, connector_id: int | None = None) -> UUID | None:
-    """Resolve a registered identity and optionally its physical connector."""
+def resolve_station(ocpp_identity: str, connector_id: int | None = None) -> UUID | None:
+    """Resolve a registered OCPP identity and optionally its physical connector."""
     with connect() as conn:
         row: dict[str, Any] | None = conn.execute(
-            """SELECT s.id FROM stations s WHERE s.identity = %s AND
+            """SELECT s.id FROM stations s WHERE s.ocpp_identity = %s AND
                (%s::integer IS NULL OR EXISTS (SELECT 1 FROM connectors c
                WHERE c.station_id = s.id AND c.connector_id = %s))""",
-            (identity, connector_id, connector_id),
+            (ocpp_identity, connector_id, connector_id),
         ).fetchone()
         return UUID(str(row["id"])) if row else None
 
 
-def record_connection(identity: str, state: Literal["connected", "disconnected"]) -> None:
+def record_connection(ocpp_identity: str, state: Literal["connected", "disconnected"]) -> None:
     """Persist the latest transport observation for a registered station."""
     with connect() as conn:
         conn.execute(
             "UPDATE stations SET connection_state = %s, connection_observed_at = now() "
-            "WHERE identity = %s",
-            (state, identity),
+            "WHERE ocpp_identity = %s",
+            (state, ocpp_identity),
         )
 
 
-def record_boot(identity: str, observed_at: datetime) -> None:
+def record_boot(ocpp_identity: str, observed_at: datetime) -> None:
     """Persist the server's receipt time before accepting the boot."""
     with connect() as conn:
         conn.execute(
-            "UPDATE stations SET boot_at = %s WHERE identity = %s", (observed_at, identity)
+            "UPDATE stations SET boot_at = %s WHERE ocpp_identity = %s",
+            (observed_at, ocpp_identity),
         )
 
 
 def record_status(
-    identity: str, connector_id: int, error_code: str, status: str, timestamp: str | None
+    ocpp_identity: str, connector_id: int, error_code: str, status: str, timestamp: str | None
 ) -> bool:
     """Store the latest received physical connector report, returning whether it exists."""
     with connect() as conn:
         result: psycopg.Cursor[dict[str, Any]] = conn.execute(
             """UPDATE connectors SET status = %s, error_code = %s,
                device_timestamp = %s, received_at = now()
-               WHERE station_id = (SELECT id FROM stations WHERE identity = %s)
+               WHERE station_id = (SELECT id FROM stations WHERE ocpp_identity = %s)
                AND connector_id = %s""",
-            (status, error_code, timestamp, identity, connector_id),
+            (status, error_code, timestamp, ocpp_identity, connector_id),
         )
         return result.rowcount == 1

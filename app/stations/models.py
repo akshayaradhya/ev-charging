@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, StrictInt, field_validator
 class Registration(BaseModel):
     """Operator-supplied OCPP identity and physical connector numbers."""
 
-    identity: str = Field(
+    ocpp_identity: str = Field(
         min_length=1,
         max_length=100,
         pattern=r"^[A-Za-z0-9_-]+$",
@@ -30,7 +30,7 @@ class Registration(BaseModel):
 
 
 class RegisteredStation(Registration):
-    """Station identity and connector numbers returned after a successful registration."""
+    """Station OCPP identity and connector numbers returned after a successful registration."""
 
     id: UUID = Field(description="Platform-assigned stable station identifier.")
 
@@ -51,7 +51,7 @@ class StationObservation(BaseModel):
     """Persisted registration and last-known observations; these may be stale."""
 
     id: UUID = Field(description="Platform-assigned station identifier.")
-    identity: str = Field(description="Registered OCPP charger identity.")
+    ocpp_identity: str = Field(description="Registered OCPP charger identity.")
     boot_at: datetime | None = Field(description="Time of the last accepted boot.")
     connection_state: Literal["unknown", "connected", "disconnected"] = Field(
         description="Last observed transport state, not a health guarantee."

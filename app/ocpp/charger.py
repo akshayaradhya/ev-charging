@@ -34,9 +34,9 @@ class SocketAdapter:
 class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
     """Handle the supported charger-initiated messages on one connection."""
 
-    def __init__(self, identity: str, socket: SocketAdapter) -> None:
+    def __init__(self, ocpp_identity: str, socket: SocketAdapter) -> None:
         """Create a connection that must boot before reporting status."""
-        super().__init__(identity, socket)
+        super().__init__(ocpp_identity, socket)
         self.booted: bool = False
 
     @on(Action.boot_notification)  # type: ignore[misc]  # OCPP is untyped.
@@ -70,7 +70,10 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
             record_status, self.id, connector_id, error_code, status, timestamp
         )
         if not found:
-            raise PropertyConstraintViolationError("connector is not registered")
+            raise PropertyConstraintViolationError(
+                "Connector is either not registered or multiple connectors "
+                "found for given constraints."
+            )
         return call_result.StatusNotification()
 
     async def station_id(self, connector_id: int | None = None) -> UUID:
