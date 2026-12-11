@@ -24,32 +24,32 @@ def isolated_database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     """Use a disposable schema in the isolated test database."""
     original_url: str = os.environ["DATABASE_URL"]
     schema: str = f"migration_test_{uuid4().hex}"
-    with psycopg.connect(original_url, autocommit=True) as conn:
-        conn.execute(sql.SQL("CREATE SCHEMA {} ").format(sql.Identifier(schema)))
+    with psycopg.connect(conninfo=original_url, autocommit=True) as conn:
+        conn.execute(query=sql.SQL(obj="CREATE SCHEMA {} ").format(sql.Identifier(schema)))
     scoped_url: str = (
-        make_url(original_url)
+        make_url(name_or_url=original_url)
         .update_query_dict({"options": f"-csearch_path={schema}"})
         .render_as_string(hide_password=False)
     )
-    monkeypatch.setenv("DATABASE_URL", scoped_url)
+    monkeypatch.setenv(name="DATABASE_URL", value=scoped_url)
     try:
         yield scoped_url
     finally:
-        with psycopg.connect(original_url, autocommit=True) as conn:
-            conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+        with psycopg.connect(conninfo=original_url, autocommit=True) as conn:
+            conn.execute(query=sql.SQL(obj="DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
 
 
 def test_baselines_apply_once_with_concurrent_startups(isolated_database: str) -> None:
     """Concurrent runners serialize and create both complete service schemas once."""
-    migrate("station")
+    migrate(service="station")
     with ThreadPoolExecutor(max_workers=2) as pool:
-        list(pool.map(lambda _: migrate("session"), range(2)))
-    migrate("station")
-    with psycopg.connect(isolated_database) as conn:
-        assert conn.execute("SELECT version_num FROM alembic_station_version").fetchone() == (
+        list(pool.map(lambda _: migrate(service="session"), range(2)))
+    migrate(service="station")
+    with psycopg.connect(conninfo=isolated_database) as conn:
+        assert conn.execute(query="SELECT version_num FROM alembic_station_version").fetchone() == (
             "station_ocpp_id",
         )
-        assert conn.execute("SELECT version_num FROM alembic_session_version").fetchone() == (
+        assert conn.execute(query="SELECT version_num FROM alembic_session_version").fetchone() == (
             "session_base_v2",
         )
         for relation in (
@@ -61,73 +61,89 @@ def test_baselines_apply_once_with_concurrent_startups(isolated_database: str) -
             "session_history_by_station",
             "one_active_session_per_connector",
         ):
-            assert conn.execute("SELECT to_regclass(%s)", (relation,)).fetchone() == (relation,)
+            assert conn.execute(query="SELECT to_regclass(%s)", params=(relation,)).fetchone() == (
+                relation,
+            )
 
 
-@pytest.mark.parametrize(("service", "old_revision"), [("station", "0001"), ("session", "0003")])
+@pytest.mark.parametrize(
+    argnames=("service", "old_revision"), argvalues=[("station", "0001"), ("session", "0003")]
+)
 def test_old_revision_is_rejected_without_data_loss(
     isolated_database: str, service: Service, old_revision: str
 ) -> None:
     """Old revisions cannot be mistaken for the new baseline or silently rewritten."""
     version_table: str = f"alembic_{service}_version"
-    with psycopg.connect(isolated_database) as conn:
+    with psycopg.connect(conninfo=isolated_database) as conn:
         conn.execute(
-            sql.SQL("CREATE TABLE {} (version_num VARCHAR(32) NOT NULL)").format(
+            query=sql.SQL(obj="CREATE TABLE {} (version_num VARCHAR(32) NOT NULL)").format(
                 sql.Identifier(version_table)
             )
         )
         conn.execute(
-            sql.SQL("INSERT INTO {} VALUES (%s)").format(sql.Identifier(version_table)),
-            (old_revision,),
+            query=sql.SQL(obj="INSERT INTO {} VALUES (%s)").format(sql.Identifier(version_table)),
+            params=(old_revision,),
         )
-        conn.execute("CREATE TABLE retained_data (value TEXT NOT NULL)")
-        conn.execute("INSERT INTO retained_data VALUES ('keep')")
-    with pytest.raises(CommandError, match="Can't locate revision"):
-        migrate(service)
-    with psycopg.connect(isolated_database) as conn:
-        assert conn.execute("SELECT value FROM retained_data").fetchone() == ("keep",)
+        conn.execute(query="CREATE TABLE retained_data (value TEXT NOT NULL)")
+        conn.execute(query="INSERT INTO retained_data VALUES ('keep')")
+    with pytest.raises(expected_exception=CommandError, match="Can't locate revision"):
+        migrate(service=service)
+    with psycopg.connect(conninfo=isolated_database) as conn:
+        assert conn.execute(query="SELECT value FROM retained_data").fetchone() == ("keep",)
         assert conn.execute(
-            sql.SQL("SELECT version_num FROM {}").format(sql.Identifier(version_table))
+            query=sql.SQL(obj="SELECT version_num FROM {}").format(sql.Identifier(version_table))
         ).fetchone() == (old_revision,)
 
 
 def test_failed_fresh_baseline_rolls_back(isolated_database: str) -> None:
     """A conflicting unversioned table leaves no partial migration or version table."""
-    with psycopg.connect(isolated_database) as conn:
-        conn.execute("CREATE TABLE connectors (value TEXT)")
-    with pytest.raises(ProgrammingError, match="already exists"):
-        migrate("station")
-    with psycopg.connect(isolated_database) as conn:
-        assert conn.execute("SELECT to_regclass('stations')").fetchone() == (None,)
-        assert conn.execute("SELECT to_regclass('alembic_station_version')").fetchone() == (None,)
-        assert conn.execute("SELECT to_regclass('connectors')").fetchone() == ("connectors",)
+    with psycopg.connect(conninfo=isolated_database) as conn:
+        conn.execute(query="CREATE TABLE connectors (value TEXT)")
+    with pytest.raises(expected_exception=ProgrammingError, match="already exists"):
+        migrate(service="station")
+    with psycopg.connect(conninfo=isolated_database) as conn:
+        assert conn.execute(query="SELECT to_regclass('stations')").fetchone() == (None,)
+        assert conn.execute(query="SELECT to_regclass('alembic_station_version')").fetchone() == (
+            None,
+        )
+        assert conn.execute(query="SELECT to_regclass('connectors')").fetchone() == ("connectors",)
 
 
 def test_station_identity_rename_preserves_existing_registration(isolated_database: str) -> None:
     """Upgrade an existing baseline without changing its station or connector."""
-    engine: Engine = create_engine(make_url(isolated_database).set(drivername="postgresql+psycopg"))
+    engine: Engine = create_engine(
+        url=make_url(name_or_url=isolated_database).set(drivername="postgresql+psycopg")
+    )
     config: Config = Config()
-    config.set_main_option("script_location", str(MIGRATIONS_ROOT / "station"))
+    config.set_main_option(name="script_location", value=str(MIGRATIONS_ROOT / "station"))
     station_id: UUID = uuid4()
     try:
         with engine.begin() as connection:
             config.attributes["connection"] = connection
-            command.upgrade(config, "station_base_v2")
+            command.upgrade(config=config, revision="station_base_v2")
             connection.execute(
-                text("INSERT INTO stations (id, identity) VALUES (:id, :identity)"),
-                {"id": station_id, "identity": "demo-1"},
+                statement=text(text="INSERT INTO stations (id, identity) VALUES (:id, :identity)"),
+                parameters={"id": station_id, "identity": "demo-1"},
             )
             connection.execute(
-                text("INSERT INTO connectors (station_id, connector_id) VALUES (:id, 1)"),
-                {"id": station_id},
+                statement=text(
+                    text="INSERT INTO connectors (station_id, connector_id) VALUES (:id, 1)"
+                ),
+                parameters={"id": station_id},
             )
-        migrate("station")
+        migrate(service="station")
         with engine.connect() as connection:
             row: object = connection.execute(
-                text("SELECT id, ocpp_identity FROM stations WHERE id = :id"), {"id": station_id}
+                statement=text(text="SELECT id, ocpp_identity FROM stations WHERE id = :id"),
+                parameters={"id": station_id},
             ).one()
             assert row is not None
             assert row == (station_id, "demo-1")
-            assert connection.execute(text("SELECT COUNT(*) FROM connectors")).scalar_one() == 1
+            assert (
+                connection.execute(
+                    statement=text(text="SELECT COUNT(*) FROM connectors")
+                ).scalar_one()
+                == 1
+            )
     finally:
         engine.dispose()

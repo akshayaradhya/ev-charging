@@ -13,14 +13,16 @@ from websockets.typing import Subprotocol
 async def run(url: str, ocpp_identity: str, connector: int, hold: float, session: bool) -> None:
     """Connect, report availability, and optionally run one demo transaction."""
     async with websockets.connect(
-        f"{url.rstrip('/')}/{ocpp_identity}", subprotocols=[Subprotocol("ocpp1.6")]
+        uri=f"{url.rstrip('/')}/{ocpp_identity}", subprotocols=[Subprotocol("ocpp1.6")]
     ) as socket:
         # The OCPP reader must run concurrently to match responses to outgoing calls.
-        charger: ChargePoint = ChargePoint(ocpp_identity, socket)
-        reader: asyncio.Task[None] = asyncio.create_task(charger.start())
+        charger: ChargePoint = ChargePoint(id=ocpp_identity, connection=socket)
+        reader: asyncio.Task[None] = asyncio.create_task(coro=charger.start())
         try:
             boot: object = await charger.call(
-                call.BootNotification(charge_point_vendor="Demo", charge_point_model="Simulator"),
+                payload=call.BootNotification(
+                    charge_point_vendor="Demo", charge_point_model="Simulator"
+                ),
                 suppress=False,
             )
             # The external library is untyped; validate the expected response shape.
@@ -30,7 +32,7 @@ async def run(url: str, ocpp_identity: str, connector: int, hold: float, session
             if boot.status != "Accepted":
                 return
             await charger.call(
-                call.StatusNotification(
+                payload=call.StatusNotification(
                     connector_id=connector,
                     error_code=ChargePointErrorCode.no_error,
                     status=ChargePointStatus.available,
@@ -41,7 +43,7 @@ async def run(url: str, ocpp_identity: str, connector: int, hold: float, session
             if session:
                 timestamp: str = datetime.now(UTC).isoformat()
                 start: object = await charger.call(
-                    call.StartTransaction(
+                    payload=call.StartTransaction(
                         connector_id=connector,
                         id_tag="DEMO",
                         meter_start=10_000,
@@ -56,7 +58,7 @@ async def run(url: str, ocpp_identity: str, connector: int, hold: float, session
                     raise RuntimeError("transaction start was not accepted")
                 transaction_id: int = start.transaction_id
                 await charger.call(
-                    call.MeterValues(
+                    payload=call.MeterValues(
                         connector_id=connector,
                         transaction_id=transaction_id,
                         meter_value=[
@@ -75,7 +77,7 @@ async def run(url: str, ocpp_identity: str, connector: int, hold: float, session
                     suppress=False,
                 )
                 await charger.call(
-                    call.StopTransaction(
+                    payload=call.StopTransaction(
                         transaction_id=transaction_id,
                         meter_stop=13_500,
                         timestamp=datetime.now(UTC).isoformat(),
@@ -83,7 +85,7 @@ async def run(url: str, ocpp_identity: str, connector: int, hold: float, session
                     suppress=False,
                 )
                 print(f"Completed transaction: {transaction_id}", flush=True)
-            await asyncio.sleep(hold)
+            await asyncio.sleep(delay=hold)
         finally:
             reader.cancel()
             await asyncio.gather(reader, return_exceptions=True)
@@ -98,7 +100,15 @@ def main() -> None:
     parser.add_argument("--hold", type=float, default=30)
     parser.add_argument("--session", action="store_true", help="Run a 3,500 Wh charging session.")
     args: argparse.Namespace = parser.parse_args()
-    asyncio.run(run(args.url, args.ocpp_identity, args.connector, args.hold, args.session))
+    asyncio.run(
+        main=run(
+            url=args.url,
+            ocpp_identity=args.ocpp_identity,
+            connector=args.connector,
+            hold=args.hold,
+            session=args.session,
+        )
+    )
 
 
 if __name__ == "__main__":

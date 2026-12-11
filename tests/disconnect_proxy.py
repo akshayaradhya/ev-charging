@@ -35,9 +35,9 @@ class DisconnectProxy:
             body: bytes = await reader.readexactly(int(headers.get("content-length", "0")))
             if path == "/_faults":
                 await self.respond(
-                    writer,
-                    200,
-                    json.dumps(
+                    writer=writer,
+                    status=200,
+                    body=json.dumps(
                         {"attempts": self.attempts, "disconnects": self.disconnects}
                     ).encode(),
                 )
@@ -50,7 +50,7 @@ class DisconnectProxy:
                 forwarded_headers["Idempotency-Key"] = operation_id
             async with httpx.AsyncClient(base_url=self.upstream, timeout=10.0) as client:
                 result: httpx.Response = await client.request(
-                    method, path, content=body, headers=forwarded_headers
+                    method=method, url=path, content=body, headers=forwarded_headers
                 )
             if method == "POST" and operation_id:
                 self.attempts[operation_id] = self.attempts.get(operation_id, 0) + 1
@@ -58,7 +58,7 @@ class DisconnectProxy:
                     # Closing without HTTP headers forces httpx's transport-error path.
                     self.disconnects += 1
                     return
-            await self.respond(writer, result.status_code, result.content)
+            await self.respond(writer=writer, status=result.status_code, body=result.content)
         finally:
             writer.close()
             await writer.wait_closed()
@@ -76,8 +76,10 @@ class DisconnectProxy:
 
 async def serve(port: int, upstream: str) -> None:
     """Serve until terminated by the test harness."""
-    proxy: DisconnectProxy = DisconnectProxy(upstream)
-    server: asyncio.Server = await asyncio.start_server(proxy.handle, "127.0.0.1", port)
+    proxy: DisconnectProxy = DisconnectProxy(upstream=upstream)
+    server: asyncio.Server = await asyncio.start_server(
+        client_connected_cb=proxy.handle, host="127.0.0.1", port=port
+    )
     async with server:
         await server.serve_forever()
 
@@ -88,7 +90,7 @@ def main() -> None:
     parser.add_argument("port", type=int)
     parser.add_argument("upstream")
     args: Any = parser.parse_args()
-    asyncio.run(serve(args.port, args.upstream))
+    asyncio.run(main=serve(port=args.port, upstream=args.upstream))
 
 
 if __name__ == "__main__":

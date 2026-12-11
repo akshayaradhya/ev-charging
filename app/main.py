@@ -15,11 +15,11 @@ from app.stations.api import router as station_router
 @asynccontextmanager
 async def gateway_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Initialize storage and invalidate connection state from an earlier process."""
-    await run_in_threadpool(initialize)
+    await run_in_threadpool(func=initialize)
     yield
 
 
 app: FastAPI = FastAPI(lifespan=gateway_lifespan)
-app.include_router(station_router)
-app.include_router(session_router)
-app.include_router(ocpp_router)
+app.include_router(router=station_router)
+app.include_router(router=session_router)
+app.include_router(router=ocpp_router)

@@ -23,14 +23,14 @@ async def session_request(
         for _ in range(2):
             try:
                 response: httpx.Response = await client.request(
-                    method, path, json=payload, headers={"Idempotency-Key": operation_id}
+                    method=method, url=path, json=payload, headers={"Idempotency-Key": operation_id}
                 )
             except httpx.RequestError:
                 continue
             if response.status_code >= 500:
                 continue
             if response.is_error:
-                raise PropertyConstraintViolationError("session request rejected")
+                raise PropertyConstraintViolationError(description="session request rejected")
             body: dict[str, Any] = response.json()
             return body
-    raise InternalError("session service unavailable; outcome may be unknown")
+    raise InternalError(description="session service unavailable; outcome may be unknown")

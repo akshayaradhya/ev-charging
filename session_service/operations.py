@@ -27,8 +27,8 @@ def compact_response(
     snapshot: dict[str, Any] = dict(result)
     snapshot.pop("readings")
     latest: dict[str, Any] | None = conn.execute(
-        "SELECT MAX(id) AS reading_id FROM session_meter_readings WHERE session_id = %s",
-        (result["id"],),
+        query="SELECT MAX(id) AS reading_id FROM session_meter_readings WHERE session_id = %s",
+        params=(result["id"],),
     ).fetchone()
     if latest is None:
         raise RuntimeError("could not determine reading boundary")
@@ -48,9 +48,9 @@ def restore_response(
     if reading_id is not None and (not isinstance(reading_id, int) or isinstance(reading_id, bool)):
         raise RuntimeError("invalid operation reading boundary")
     readings: list[dict[str, Any]] = conn.execute(
-        "SELECT observed_at, received_at, energy_wh FROM session_meter_readings "
+        query="SELECT observed_at, received_at, energy_wh FROM session_meter_readings "
         "WHERE session_id = %s AND id <= %s ORDER BY id",
-        (session["id"], reading_id),
+        params=(session["id"], reading_id),
     ).fetchall()
     session["readings"] = readings
     return session
@@ -78,26 +78,28 @@ def perform_once(
     )
     request_hash: str = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     inserted: dict[str, Any] | None = conn.execute(
-        "INSERT INTO session_operations (operation_id, request_hash) VALUES (%s, %s) "
+        query="INSERT INTO session_operations (operation_id, request_hash) VALUES (%s, %s) "
         "ON CONFLICT DO NOTHING RETURNING operation_id",
-        (operation_id, request_hash),
+        params=(operation_id, request_hash),
     ).fetchone()
     if inserted is None:
         existing: dict[str, Any] | None = conn.execute(
-            "SELECT request_hash, response FROM session_operations WHERE operation_id = %s",
-            (operation_id,),
+            query="SELECT request_hash, response FROM session_operations WHERE operation_id = %s",
+            params=(operation_id,),
         ).fetchone()
         if existing is None:
             raise RuntimeError("committed operation record missing")
         if existing["request_hash"] != request_hash:
-            raise HTTPException(409, "operation ID reused with a different request")
+            raise HTTPException(
+                status_code=409, detail="operation ID reused with a different request"
+            )
         response: object = existing["response"]
         if not isinstance(response, dict):
             raise RuntimeError("committed operation response missing")
-        return restore_response(conn, dict(response))
+        return restore_response(conn=conn, stored=dict(response))
     result: dict[str, Any] = apply()
     conn.execute(
-        "UPDATE session_operations SET response = %s WHERE operation_id = %s",
-        (Jsonb(compact_response(conn, result)), operation_id),
+        query="UPDATE session_operations SET response = %s WHERE operation_id = %s",
+        params=(Jsonb(obj=compact_response(conn=conn, result=result)), operation_id),
     )
     return result

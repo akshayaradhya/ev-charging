@@ -12,15 +12,15 @@ from session_service.api import router
 
 def initialize() -> None:
     """Apply pending migrations for the session-owned schema."""
-    migrate("session")
+    migrate(service="session")
 
 
 @asynccontextmanager
 async def session_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Ensure session storage is ready before accepting requests."""
-    await run_in_threadpool(initialize)
+    await run_in_threadpool(func=initialize)
     yield
 
 
 app: FastAPI = FastAPI(title="Charging session service", lifespan=session_lifespan)
-app.include_router(router)
+app.include_router(router=router)

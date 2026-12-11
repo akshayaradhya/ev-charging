@@ -10,16 +10,16 @@ app: FastAPI = FastAPI()
 attempts: dict[str, int] = {}
 
 
-@app.api_route("/{path:path}", methods=["GET", "POST"])
+@app.api_route(path="/{path:path}", methods=["GET", "POST"])
 async def forward(path: str, request: Request) -> Response:
     """Forward requests, then hide the first committed mutation behind a 503."""
     if path == "_faults":
-        return JSONResponse(attempts)
+        return JSONResponse(content=attempts)
     operation_id: str | None = request.headers.get("idempotency-key")
     async with httpx.AsyncClient(base_url=os.environ["SESSION_SERVICE_URL"]) as client:
         result: httpx.Response = await client.request(
-            request.method,
-            f"/{path}",
+            method=request.method,
+            url=f"/{path}",
             content=await request.body(),
             headers={
                 "content-type": request.headers.get("content-type", "application/json"),
@@ -30,7 +30,7 @@ async def forward(path: str, request: Request) -> Response:
         attempts[operation_id] = attempts.get(operation_id, 0) + 1
         if result.is_success and attempts[operation_id] == 1:
             return JSONResponse(
-                {"detail": "injected post-commit response failure"}, status_code=503
+                content={"detail": "injected post-commit response failure"}, status_code=503
             )
     return Response(
         content=result.content,

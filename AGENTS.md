@@ -5,6 +5,7 @@ Apply these conventions to new and changed code. Read `pyproject.toml` and the r
 ## Python and readability
 
 - Use clear names and structure code so a new reader can follow the request, protocol, business rule, persistence and response path. Keep service responsibilities and writes clear.
+- Name call arguments when the callable supports keyword arguments and the name clarifies the call. Retain positional arguments where required by an API, including positional-only and variadic arguments.
 - Explicitly type function parameters, returns, class attributes and local variables, including meaningful intermediate values such as `charger: ChargePoint`. Use precise types where practical. Python does not support annotations directly on loop targets or `with ... as` bindings; use inference or a prior declaration where helpful.
 - Validate external data at the appropriate boundary. Use typed Pydantic request and response models and useful field descriptions for operator-facing APIs when applicable. Type annotations alone do not perform runtime validation.
 - Keep `Any`, casts, untyped third-party boundaries and checker suppressions narrow and justified. Validate runtime values when relying on their shape. Do not weaken Ruff or strict mypy settings to make a change pass.

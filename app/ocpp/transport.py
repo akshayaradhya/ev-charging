@@ -12,13 +12,15 @@ router: APIRouter = APIRouter()
 connections: set[str] = set()
 
 
-@router.websocket("/ocpp/{ocpp_identity}")
+@router.websocket(path="/ocpp/{ocpp_identity}")
 async def ocpp(socket: WebSocket, ocpp_identity: str) -> None:
     """Accept one registered local charger and record its connection lifecycle."""
     if "ocpp1.6" not in socket.scope.get("subprotocols", []):
         await socket.close(code=1008)
         return
-    is_station_registered: bool = await run_in_threadpool(station_exists, ocpp_identity)
+    is_station_registered: bool = await run_in_threadpool(
+        func=station_exists, ocpp_identity=ocpp_identity
+    )
     # Only registered chargers may connect, and each may have one local connection.
     if not is_station_registered or ocpp_identity in connections:
         await socket.close(code=1008)
@@ -30,14 +32,18 @@ async def ocpp(socket: WebSocket, ocpp_identity: str) -> None:
         # Confirm the offered OCPP subprotocol when accepting the WebSocket handshake.
         await socket.accept(subprotocol="ocpp1.6")
         accepted = True
-        await run_in_threadpool(record_connection, ocpp_identity, "connected")
-        charger: Charger = Charger(ocpp_identity, SocketAdapter(socket))
+        await run_in_threadpool(
+            func=record_connection, ocpp_identity=ocpp_identity, state="connected"
+        )
+        charger: Charger = Charger(ocpp_identity=ocpp_identity, socket=SocketAdapter(socket=socket))
         await charger.start()
     except WebSocketDisconnect:
         pass
     finally:
         try:
             if accepted:
-                await run_in_threadpool(record_connection, ocpp_identity, "disconnected")
+                await run_in_threadpool(
+                    func=record_connection, ocpp_identity=ocpp_identity, state="disconnected"
+                )
         finally:
             connections.discard(ocpp_identity)
