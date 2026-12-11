@@ -26,7 +26,7 @@ def start_server(
 ) -> subprocess.Popen[bytes]:
     """Start an isolated API process and wait for it to serve requests."""
     process: subprocess.Popen[bytes] = subprocess.Popen(
-        [
+        args=[
             sys.executable,
             "-m",
             "uvicorn",
@@ -42,7 +42,7 @@ def start_server(
         if process.poll() is not None:
             raise RuntimeError("server failed to start")
         try:
-            httpx.get(f"http://127.0.0.1:{port}/docs", timeout=0.2)
+            httpx.get(url=f"http://127.0.0.1:{port}/docs", timeout=0.2)
             return process
         except httpx.TransportError:
             time.sleep(0.1)
@@ -65,27 +65,28 @@ def test_registered_charger_and_restart() -> None:
     base: str = f"http://127.0.0.1:{port}"
     ws: str = f"ws://127.0.0.1:{port}/ocpp"
     ocpp_identity: str = f"test-{uuid4().hex}"
-    process: subprocess.Popen[bytes] = start_server(port)
+    process: subprocess.Popen[bytes] = start_server(port=port)
     try:
         response: httpx.Response = httpx.post(
-            f"{base}/stations", json={"ocpp_identity": ocpp_identity, "connectors": [1]}
+            url=f"{base}/stations", json={"ocpp_identity": ocpp_identity, "connectors": [1]}
         )
         assert response.status_code == 201, response.text
         station_id: str = response.json()["id"]
         assert (
             httpx.post(
-                f"{base}/stations", json={"ocpp_identity": ocpp_identity, "connectors": [1]}
+                url=f"{base}/stations", json={"ocpp_identity": ocpp_identity, "connectors": [1]}
             ).status_code
             == 409
         )
         for invalid in ([0], [1, 1], [2_147_483_648], [True]):
             assert (
                 httpx.post(
-                    f"{base}/stations", json={"ocpp_identity": uuid4().hex, "connectors": invalid}
+                    url=f"{base}/stations",
+                    json={"ocpp_identity": uuid4().hex, "connectors": invalid},
                 ).status_code
                 == 422
             )
-        initial: dict[str, Any] = httpx.get(f"{base}/stations/{station_id}").json()
+        initial: dict[str, Any] = httpx.get(url=f"{base}/stations/{station_id}").json()
         assert initial["connection_state"] == "unknown"
         assert initial["connectors"][0]["status"] is None
 
@@ -93,23 +94,23 @@ def test_registered_charger_and_restart() -> None:
             """Exercise rejection policies and the live charger exchange."""
             try:
                 async with websockets.connect(
-                    f"{ws}/unknown-{uuid4().hex}", subprotocols=[Subprotocol("ocpp1.6")]
+                    uri=f"{ws}/unknown-{uuid4().hex}", subprotocols=[Subprotocol("ocpp1.6")]
                 ):
                     raise AssertionError("unknown charger connected")
             except InvalidStatusCode as exc:
                 assert exc.status_code == 403
             async with websockets.connect(
-                f"{ws}/{ocpp_identity}", subprotocols=[Subprotocol("ocpp1.6")]
+                uri=f"{ws}/{ocpp_identity}", subprotocols=[Subprotocol("ocpp1.6")]
             ) as connection:
                 try:
                     async with websockets.connect(
-                        f"{ws}/{ocpp_identity}", subprotocols=[Subprotocol("ocpp1.6")]
+                        uri=f"{ws}/{ocpp_identity}", subprotocols=[Subprotocol("ocpp1.6")]
                     ):
                         raise AssertionError("duplicate charger connected")
                 except InvalidStatusCode as exc:
                     assert exc.status_code == 403
                 await connection.send(
-                    json.dumps(
+                    message=json.dumps(
                         [
                             2,
                             "before-boot",
@@ -129,25 +130,27 @@ def test_registered_charger_and_restart() -> None:
                     ("vendor", {"chargePointModel": "Test"}),
                 ):
                     await connection.send(
-                        json.dumps([2, missing_field, "BootNotification", payload])
+                        message=json.dumps([2, missing_field, "BootNotification", payload])
                     )
                     assert json.loads(await connection.recv())[0:2] == [4, missing_field]
-                charger: ChargePoint = ChargePoint(ocpp_identity, connection)
-                reader: asyncio.Task[None] = asyncio.create_task(charger.start())
+                charger: ChargePoint = ChargePoint(id=ocpp_identity, connection=connection)
+                reader: asyncio.Task[None] = asyncio.create_task(coro=charger.start())
                 try:
                     boot: Any = await charger.call(
-                        call.BootNotification(charge_point_vendor="Test", charge_point_model="Test")
+                        payload=call.BootNotification(
+                            charge_point_vendor="Test", charge_point_model="Test"
+                        )
                     )
                     assert boot.status == "Accepted"
                     await charger.call(
-                        call.StatusNotification(
+                        payload=call.StatusNotification(
                             connector_id=1,
                             error_code="NoError",
                             status="Available",
                             timestamp="2026-01-01T12:00:00Z",
                         )
                     )
-                    state: dict[str, Any] = httpx.get(f"{base}/stations/{station_id}").json()
+                    state: dict[str, Any] = httpx.get(url=f"{base}/stations/{station_id}").json()
                     assert state["connection_state"] == "connected"
                     assert state["boot_at"]
                     assert state["connectors"][0]["status"] == "Available"
@@ -159,10 +162,10 @@ def test_registered_charger_and_restart() -> None:
                     reader.cancel()
                     await asyncio.gather(reader, return_exceptions=True)
 
-        asyncio.run(exchange())
+        asyncio.run(main=exchange())
         state: dict[str, Any]
         for _ in range(50):
-            state = httpx.get(f"{base}/stations/{station_id}").json()
+            state = httpx.get(url=f"{base}/stations/{station_id}").json()
             if state["connection_state"] == "disconnected":
                 break
             time.sleep(0.1)
@@ -186,13 +189,13 @@ def test_registered_charger_and_restart() -> None:
             check=True,
         )
         assert "Connector status: Available" in simulator.stdout
-        stop_server(process)
-        process = start_server(port)
-        state = httpx.get(f"{base}/stations/{station_id}").json()
+        stop_server(process=process)
+        process = start_server(port=port)
+        state = httpx.get(url=f"{base}/stations/{station_id}").json()
         assert state["ocpp_identity"] == ocpp_identity
         assert state["connectors"][0]["status"] == "Available"
     finally:
-        stop_server(process)
+        stop_server(process=process)
 
 
 def free_port() -> int:
@@ -210,13 +213,16 @@ def test_session_across_gateway_and_service_restart() -> None:
     session_port: int = free_port()
     session_url: str = f"http://127.0.0.1:{session_port}"
     gateway_url: str = f"http://127.0.0.1:{gateway_port}"
-    service: subprocess.Popen[bytes] = start_server(session_port, "session_service.main:app")
+    service: subprocess.Popen[bytes] = start_server(
+        port=session_port, module="session_service.main:app"
+    )
     gateway: subprocess.Popen[bytes] | None = None
     try:
-        gateway = start_server(gateway_port, session_url=session_url)
+        gateway = start_server(port=gateway_port, session_url=session_url)
         ocpp_identity: str = f"session-{uuid4().hex}"
         registration: httpx.Response = httpx.post(
-            f"{gateway_url}/stations", json={"ocpp_identity": ocpp_identity, "connectors": [1, 2]}
+            url=f"{gateway_url}/stations",
+            json={"ocpp_identity": ocpp_identity, "connectors": [1, 2]},
         )
         assert registration.status_code == 201, registration.text
         station_id: str = registration.json()["id"]
@@ -239,7 +245,7 @@ def test_session_across_gateway_and_service_restart() -> None:
         )
         assert result.returncode == 0, result.stderr
         transaction_id: int = int(result.stdout.split("Completed transaction: ")[1].splitlines()[0])
-        response: httpx.Response = httpx.get(f"{gateway_url}/sessions/{transaction_id}")
+        response: httpx.Response = httpx.get(url=f"{gateway_url}/sessions/{transaction_id}")
         assert response.status_code == 200, response.text
         session: dict[str, Any] = response.json()
         assert session["station_id"] == station_id
@@ -248,7 +254,7 @@ def test_session_across_gateway_and_service_restart() -> None:
         assert session["meter_stop_wh"] == 13_500
         assert session["energy_wh"] == 3_500
         assert session["readings"][0]["energy_wh"] == 12_000
-        history: httpx.Response = httpx.get(f"{gateway_url}/stations/{station_id}/sessions")
+        history: httpx.Response = httpx.get(url=f"{gateway_url}/stations/{station_id}/sessions")
         assert history.status_code == 200
         assert history.json()[0]["transaction_id"] == transaction_id
         start_payload: dict[str, Any] = {
@@ -260,7 +266,8 @@ def test_session_across_gateway_and_service_restart() -> None:
         with ThreadPoolExecutor(max_workers=2) as pool:
             results: list[httpx.Response] = list(
                 pool.map(
-                    lambda _: httpx.post(f"{session_url}/sessions", json=start_payload), range(2)
+                    lambda _: httpx.post(url=f"{session_url}/sessions", json=start_payload),
+                    range(2),
                 )
             )
         assert sorted(item.status_code for item in results) == [201, 409]
@@ -276,12 +283,12 @@ def test_session_across_gateway_and_service_restart() -> None:
                 {"observed_at": "2026-01-01T00:02:00Z", "energy_wh": 120},
             ],
         }
-        assert httpx.post(readings_url, json=batch).status_code == 409
-        assert httpx.get(f"{session_url}/sessions/{active_id}").json()["readings"] == []
+        assert httpx.post(url=readings_url, json=batch).status_code == 409
+        assert httpx.get(url=f"{session_url}/sessions/{active_id}").json()["readings"] == []
         batch["readings"].pop()
-        assert httpx.post(readings_url, json=batch).status_code == 200
+        assert httpx.post(url=readings_url, json=batch).status_code == 200
         invalid_stop: httpx.Response = httpx.post(
-            f"{session_url}/sessions/{active_id}/stop",
+            url=f"{session_url}/sessions/{active_id}/stop",
             json={
                 "station_id": station_id,
                 "stopped_at": "2026-01-01T00:02:00Z",
@@ -289,36 +296,36 @@ def test_session_across_gateway_and_service_restart() -> None:
             },
         )
         assert invalid_stop.status_code == 409
-        stop_server(service)
-        service = start_server(session_port, "session_service.main:app")
-        persisted: httpx.Response = httpx.get(f"{gateway_url}/sessions/{transaction_id}")
+        stop_server(process=service)
+        service = start_server(port=session_port, module="session_service.main:app")
+        persisted: httpx.Response = httpx.get(url=f"{gateway_url}/sessions/{transaction_id}")
         assert persisted.status_code == 200
         assert persisted.json()["energy_wh"] == 3_500
-        assert httpx.get(f"{session_url}/sessions/{active_id}").json()["state"] == "active"
+        assert httpx.get(url=f"{session_url}/sessions/{active_id}").json()["state"] == "active"
     finally:
         if gateway is not None:
-            stop_server(gateway)
-        stop_server(service)
+            stop_server(process=gateway)
+        stop_server(process=service)
 
 
 def start_disconnect_proxy(port: int, upstream: str) -> subprocess.Popen[bytes]:
     """Start the TCP fault proxy and wait until its local status endpoint responds."""
     process: subprocess.Popen[bytes] = subprocess.Popen(
-        [sys.executable, "-m", "tests.disconnect_proxy", str(port), upstream]
+        args=[sys.executable, "-m", "tests.disconnect_proxy", str(port), upstream]
     )
     for _ in range(100):
         if process.poll() is not None:
             raise RuntimeError("disconnect proxy failed to start")
         try:
-            httpx.get(f"http://127.0.0.1:{port}/_faults", timeout=0.2).raise_for_status()
+            httpx.get(url=f"http://127.0.0.1:{port}/_faults", timeout=0.2).raise_for_status()
             return process
         except httpx.TransportError:
             time.sleep(0.1)
-    stop_server(process)
+    stop_server(process=process)
     raise RuntimeError("disconnect proxy startup timed out")
 
 
-@pytest.mark.parametrize("failure_mode", ["http_503", "disconnect"])
+@pytest.mark.parametrize(argnames="failure_mode", argvalues=["http_503", "disconnect"])
 def test_internal_replay_and_post_commit_failure(failure_mode: str) -> None:
     """Recover from a 503 or dropped connection after a session service commit."""
     from concurrent.futures import ThreadPoolExecutor
@@ -329,18 +336,23 @@ def test_internal_replay_and_post_commit_failure(failure_mode: str) -> None:
     session_url: str = f"http://127.0.0.1:{session_port}"
     proxy_url: str = f"http://127.0.0.1:{proxy_port}"
     gateway_url: str = f"http://127.0.0.1:{gateway_port}"
-    service: subprocess.Popen[bytes] = start_server(session_port, "session_service.main:app")
+    service: subprocess.Popen[bytes] = start_server(
+        port=session_port, module="session_service.main:app"
+    )
     proxy: subprocess.Popen[bytes] | None = None
     gateway: subprocess.Popen[bytes] | None = None
     try:
         if failure_mode == "disconnect":
-            proxy = start_disconnect_proxy(proxy_port, session_url)
+            proxy = start_disconnect_proxy(port=proxy_port, upstream=session_url)
         else:
-            proxy = start_server(proxy_port, "tests.fault_proxy:app", session_url=session_url)
-        gateway = start_server(gateway_port, session_url=proxy_url)
+            proxy = start_server(
+                port=proxy_port, module="tests.fault_proxy:app", session_url=session_url
+            )
+        gateway = start_server(port=gateway_port, session_url=proxy_url)
         ocpp_identity: str = f"retry-{uuid4().hex}"
         registration: httpx.Response = httpx.post(
-            f"{gateway_url}/stations", json={"ocpp_identity": ocpp_identity, "connectors": [1, 2]}
+            url=f"{gateway_url}/stations",
+            json={"ocpp_identity": ocpp_identity, "connectors": [1, 2]},
         )
         assert registration.status_code == 201
         station_id: str = registration.json()["id"]
@@ -364,13 +376,13 @@ def test_internal_replay_and_post_commit_failure(failure_mode: str) -> None:
         assert result.returncode == 0, result.stderr
         transaction_id: int = int(result.stdout.split("Completed transaction: ")[1].splitlines()[0])
         sessions: list[dict[str, Any]] = httpx.get(
-            f"{session_url}/stations/{station_id}/sessions"
+            url=f"{session_url}/stations/{station_id}/sessions"
         ).json()
         assert len(sessions) == 1
         assert sessions[0]["transaction_id"] == transaction_id
         assert sessions[0]["energy_wh"] == 3500
         assert len(sessions[0]["readings"]) == 1
-        faults: dict[str, Any] = httpx.get(f"{proxy_url}/_faults").json()
+        faults: dict[str, Any] = httpx.get(url=f"{proxy_url}/_faults").json()
         attempts: dict[str, int] = faults["attempts"] if failure_mode == "disconnect" else faults
         if failure_mode == "disconnect":
             assert faults["disconnects"] == 3
@@ -387,7 +399,9 @@ def test_internal_replay_and_post_commit_failure(failure_mode: str) -> None:
         with ThreadPoolExecutor(max_workers=2) as pool:
             responses: list[httpx.Response] = list(
                 pool.map(
-                    lambda _: httpx.post(f"{session_url}/sessions", json=payload, headers=headers),
+                    lambda _: httpx.post(
+                        url=f"{session_url}/sessions", json=payload, headers=headers
+                    ),
                     range(2),
                 )
             )
@@ -395,7 +409,8 @@ def test_internal_replay_and_post_commit_failure(failure_mode: str) -> None:
         assert responses[0].json() == responses[1].json()
         changed: dict[str, Any] = {**payload, "meter_start_wh": 101}
         assert (
-            httpx.post(f"{session_url}/sessions", json=changed, headers=headers).status_code == 409
+            httpx.post(url=f"{session_url}/sessions", json=changed, headers=headers).status_code
+            == 409
         )
         active_id: int = responses[0].json()["transaction_id"]
         reading_headers: dict[str, str] = {"Idempotency-Key": str(uuid4())}
@@ -406,7 +421,7 @@ def test_internal_replay_and_post_commit_failure(failure_mode: str) -> None:
         }
         readings_url: str = f"{session_url}/sessions/{active_id}/readings"
         original_reading: httpx.Response = httpx.post(
-            readings_url, json=first_batch, headers=reading_headers
+            url=readings_url, json=first_batch, headers=reading_headers
         )
         assert original_reading.status_code == 200
         next_batch: dict[str, Any] = {
@@ -414,16 +429,18 @@ def test_internal_replay_and_post_commit_failure(failure_mode: str) -> None:
             "readings": [{"observed_at": "2026-01-01T00:00:20Z", "energy_wh": 175}],
         }
         next_headers: dict[str, str] = {"Idempotency-Key": str(uuid4())}
-        assert httpx.post(readings_url, json=next_batch, headers=next_headers).status_code == 200
+        assert (
+            httpx.post(url=readings_url, json=next_batch, headers=next_headers).status_code == 200
+        )
         historical: httpx.Response = httpx.post(
-            readings_url, json=first_batch, headers=reading_headers
+            url=readings_url, json=first_batch, headers=reading_headers
         )
         assert historical.status_code == 200 and historical.json() == original_reading.json()
         assert len(historical.json()["readings"]) == 1
         with connect() as conn:
             snapshots: list[dict[str, Any]] = conn.execute(
-                "SELECT response FROM session_operations WHERE operation_id IN (%s, %s)",
-                (reading_headers["Idempotency-Key"], next_headers["Idempotency-Key"]),
+                query="SELECT response FROM session_operations WHERE operation_id IN (%s, %s)",
+                params=(reading_headers["Idempotency-Key"], next_headers["Idempotency-Key"]),
             ).fetchall()
             assert len(snapshots) == 2
             assert all(item["response"]["snapshot_version"] == 1 for item in snapshots)
@@ -435,48 +452,48 @@ def test_internal_replay_and_post_commit_failure(failure_mode: str) -> None:
             "meter_stop_wh": 200,
         }
         rejected: httpx.Response = httpx.post(
-            f"{session_url}/sessions/{active_id}/stop",
+            url=f"{session_url}/sessions/{active_id}/stop",
             json={**stop_payload, "meter_stop_wh": 99},
             headers=stop_headers,
         )
         assert rejected.status_code == 409
         # A failed mutation must not reserve the key or persist its partial result.
         first: httpx.Response = httpx.post(
-            f"{session_url}/sessions/{active_id}/stop", json=stop_payload, headers=stop_headers
+            url=f"{session_url}/sessions/{active_id}/stop", json=stop_payload, headers=stop_headers
         )
         assert first.status_code == 200
         second: httpx.Response = httpx.post(
-            f"{session_url}/sessions/{active_id}/stop", json=stop_payload, headers=stop_headers
+            url=f"{session_url}/sessions/{active_id}/stop", json=stop_payload, headers=stop_headers
         )
         assert second.status_code == 200 and first.json() == second.json()
         old_start: httpx.Response = httpx.post(
-            f"{session_url}/sessions", json=payload, headers=headers
+            url=f"{session_url}/sessions", json=payload, headers=headers
         )
         assert old_start.status_code == 201 and old_start.json() == responses[0].json()
         assert old_start.json()["state"] == "active"
-        assert httpx.get(f"{session_url}/sessions/{active_id}").json()["state"] == "completed"
+        assert httpx.get(url=f"{session_url}/sessions/{active_id}").json()["state"] == "completed"
         # The request ID also binds the operation and target, not just the payload.
         assert (
             httpx.post(
-                f"{session_url}/sessions/{active_id}/stop", json=stop_payload, headers=headers
+                url=f"{session_url}/sessions/{active_id}/stop", json=stop_payload, headers=headers
             ).status_code
             == 409
         )
         # Pre-fix rows contain full responses; they must remain replayable after upgrade.
         with connect() as conn:
             conn.execute(
-                "UPDATE session_operations SET response = %s WHERE operation_id = %s",
-                (Jsonb(first.json()), stop_headers["Idempotency-Key"]),
+                query="UPDATE session_operations SET response = %s WHERE operation_id = %s",
+                params=(Jsonb(obj=first.json()), stop_headers["Idempotency-Key"]),
             )
-        stop_server(service)
-        service = start_server(session_port, "session_service.main:app")
+        stop_server(process=service)
+        service = start_server(port=session_port, module="session_service.main:app")
         replay: httpx.Response = httpx.post(
-            f"{session_url}/sessions/{active_id}/stop", json=stop_payload, headers=stop_headers
+            url=f"{session_url}/sessions/{active_id}/stop", json=stop_payload, headers=stop_headers
         )
         assert replay.status_code == 200 and replay.json() == first.json()
     finally:
         if gateway is not None:
-            stop_server(gateway)
+            stop_server(process=gateway)
         if proxy is not None:
-            stop_server(proxy)
-        stop_server(service)
+            stop_server(process=proxy)
+        stop_server(process=service)

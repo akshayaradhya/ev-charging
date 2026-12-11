@@ -13,12 +13,13 @@ def register_station(station_id: UUID, ocpp_identity: str, connectors: list[int]
     """Insert a station and its connectors in one database transaction."""
     with connect() as conn:
         conn.execute(
-            "INSERT INTO stations (id, ocpp_identity) VALUES (%s, %s)", (station_id, ocpp_identity)
+            query="INSERT INTO stations (id, ocpp_identity) VALUES (%s, %s)",
+            params=(station_id, ocpp_identity),
         )
         for connector in connectors:
             conn.execute(
-                "INSERT INTO connectors (station_id, connector_id) VALUES (%s, %s)",
-                (station_id, connector),
+                query="INSERT INTO connectors (station_id, connector_id) VALUES (%s, %s)",
+                params=(station_id, connector),
             )
 
 
@@ -26,14 +27,14 @@ def find_station(station_id: UUID) -> dict[str, Any] | None:
     """Load a station with its registered connectors, or return None if absent."""
     with connect() as conn:
         row: dict[str, Any] | None = conn.execute(
-            "SELECT * FROM stations WHERE id = %s", (station_id,)
+            query="SELECT * FROM stations WHERE id = %s", params=(station_id,)
         ).fetchone()
         if row is None:
             return None
         row["connectors"] = conn.execute(
-            """SELECT connector_id, status, error_code, device_timestamp, received_at
+            query="""SELECT connector_id, status, error_code, device_timestamp, received_at
                FROM connectors WHERE station_id = %s ORDER BY connector_id""",
-            (station_id,),
+            params=(station_id,),
         ).fetchall()
     return row
 
@@ -43,7 +44,7 @@ def station_exists(ocpp_identity: str) -> bool:
     with connect() as conn:
         return (
             conn.execute(
-                "SELECT 1 FROM stations WHERE ocpp_identity = %s", (ocpp_identity,)
+                query="SELECT 1 FROM stations WHERE ocpp_identity = %s", params=(ocpp_identity,)
             ).fetchone()
             is not None
         )
@@ -53,10 +54,10 @@ def resolve_station(ocpp_identity: str, connector_id: int | None = None) -> UUID
     """Resolve a registered OCPP identity and optionally its physical connector."""
     with connect() as conn:
         row: dict[str, Any] | None = conn.execute(
-            """SELECT s.id FROM stations s WHERE s.ocpp_identity = %s AND
+            query="""SELECT s.id FROM stations s WHERE s.ocpp_identity = %s AND
                (%s::integer IS NULL OR EXISTS (SELECT 1 FROM connectors c
                WHERE c.station_id = s.id AND c.connector_id = %s))""",
-            (ocpp_identity, connector_id, connector_id),
+            params=(ocpp_identity, connector_id, connector_id),
         ).fetchone()
         return UUID(str(row["id"])) if row else None
 
@@ -65,9 +66,9 @@ def record_connection(ocpp_identity: str, state: Literal["connected", "disconnec
     """Persist the latest transport observation for a registered station."""
     with connect() as conn:
         conn.execute(
-            "UPDATE stations SET connection_state = %s, connection_observed_at = now() "
+            query="UPDATE stations SET connection_state = %s, connection_observed_at = now() "
             "WHERE ocpp_identity = %s",
-            (state, ocpp_identity),
+            params=(state, ocpp_identity),
         )
 
 
@@ -75,8 +76,8 @@ def record_boot(ocpp_identity: str, observed_at: datetime) -> None:
     """Persist the server's receipt time before accepting the boot."""
     with connect() as conn:
         conn.execute(
-            "UPDATE stations SET boot_at = %s WHERE ocpp_identity = %s",
-            (observed_at, ocpp_identity),
+            query="UPDATE stations SET boot_at = %s WHERE ocpp_identity = %s",
+            params=(observed_at, ocpp_identity),
         )
 
 
@@ -86,10 +87,10 @@ def record_status(
     """Store the latest received physical connector report, returning whether it exists."""
     with connect() as conn:
         result: psycopg.Cursor[dict[str, Any]] = conn.execute(
-            """UPDATE connectors SET status = %s, error_code = %s,
+            query="""UPDATE connectors SET status = %s, error_code = %s,
                device_timestamp = %s, received_at = now()
                WHERE station_id = (SELECT id FROM stations WHERE ocpp_identity = %s)
                AND connector_id = %s""",
-            (status, error_code, timestamp, ocpp_identity, connector_id),
+            params=(status, error_code, timestamp, ocpp_identity, connector_id),
         )
         return result.rowcount == 1

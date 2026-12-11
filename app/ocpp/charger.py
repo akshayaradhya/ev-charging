@@ -28,7 +28,7 @@ class SocketAdapter:
 
     async def send(self, message: str) -> None:
         """Send an OCPP JSON text frame."""
-        await self.socket.send_text(message)
+        await self.socket.send_text(data=message)
 
 
 class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
@@ -36,10 +36,10 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
 
     def __init__(self, ocpp_identity: str, socket: SocketAdapter) -> None:
         """Create a connection that must boot before reporting status."""
-        super().__init__(ocpp_identity, socket)
+        super().__init__(id=ocpp_identity, connection=socket)
         self.booted: bool = False
 
-    @on(Action.boot_notification)  # type: ignore[misc]  # OCPP is untyped.
+    @on(action=Action.boot_notification)  # type: ignore[misc]  # OCPP is untyped.
     async def boot(self, charge_point_vendor: str, charge_point_model: str, **kwargs: Any) -> Any:
         """Accept required OCPP vendor/model fields and persist the boot observation.
 
@@ -47,13 +47,13 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
         the required fields and dispatches them to these named parameters.
         """
         now: datetime = datetime.now(UTC)
-        await run_in_threadpool(record_boot, self.id, now)
+        await run_in_threadpool(func=record_boot, ocpp_identity=self.id, observed_at=now)
         self.booted = True
         return call_result.BootNotification(
             current_time=now.isoformat(), interval=300, status="Accepted"
         )
 
-    @on(Action.status_notification)  # type: ignore[misc]  # OCPP is untyped.
+    @on(action=Action.status_notification)  # type: ignore[misc]  # OCPP is untyped.
     async def status(
         self,
         connector_id: int,
@@ -64,14 +64,19 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
     ) -> Any:
         """Commit a registered connector's latest report before acknowledging it."""
         if not self.booted:
-            raise SecurityError("BootNotification required first")
+            raise SecurityError(description="BootNotification required first")
         # Connector 0 describes the station as a whole, not a physical connector.
         found: bool = await run_in_threadpool(
-            record_status, self.id, connector_id, error_code, status, timestamp
+            func=record_status,
+            ocpp_identity=self.id,
+            connector_id=connector_id,
+            error_code=error_code,
+            status=status,
+            timestamp=timestamp,
         )
         if not found:
             raise PropertyConstraintViolationError(
-                "Connector is either not registered or multiple connectors "
+                description="Connector is either not registered or multiple connectors "
                 "found for given constraints."
             )
         return call_result.StatusNotification()
@@ -79,22 +84,26 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
     async def resolve_station_id(self, connector_id: int | None = None) -> UUID:
         """Require a booted charger and resolve its registered station/connector."""
         if not self.booted:
-            raise SecurityError("BootNotification required first")
-        station_id: UUID | None = await run_in_threadpool(resolve_station, self.id, connector_id)
+            raise SecurityError(description="BootNotification required first")
+        station_id: UUID | None = await run_in_threadpool(
+            func=resolve_station, ocpp_identity=self.id, connector_id=connector_id
+        )
         if station_id is None:
-            raise PropertyConstraintViolationError("station or connector is not registered")
+            raise PropertyConstraintViolationError(
+                description="station or connector is not registered"
+            )
         return station_id
 
-    @on(Action.start_transaction)  # type: ignore[misc]  # OCPP is untyped.
+    @on(action=Action.start_transaction)  # type: ignore[misc]  # OCPP is untyped.
     async def start_transaction(
         self, connector_id: int, id_tag: str, meter_start: int, timestamp: str, **kwargs: Any
     ) -> Any:
         """Accept demo tags after the session authority commits a transaction."""
-        station_id: UUID = await self.resolve_station_id(connector_id)
+        station_id: UUID = await self.resolve_station_id(connector_id=connector_id)
         result: dict[str, Any] = await session_request(
-            "POST",
-            "/sessions",
-            {
+            method="POST",
+            path="/sessions",
+            payload={
                 "station_id": str(station_id),
                 "connector_id": connector_id,
                 "started_at": timestamp,
@@ -105,7 +114,7 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
             transaction_id=result["transaction_id"], id_tag_info={"status": "Accepted"}
         )
 
-    @on(Action.meter_values)  # type: ignore[misc]  # OCPP is untyped.
+    @on(action=Action.meter_values)  # type: ignore[misc]  # OCPP is untyped.
     async def meter_values(
         self,
         connector_id: int,
@@ -114,9 +123,9 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
         **kwargs: Any,
     ) -> Any:
         """Store ordered cumulative whole-Wh import readings for an active transaction."""
-        station_id: UUID = await self.resolve_station_id(connector_id)
+        station_id: UUID = await self.resolve_station_id(connector_id=connector_id)
         if transaction_id is None:
-            raise PropertyConstraintViolationError("transactionId is required")
+            raise PropertyConstraintViolationError(description="transactionId is required")
         readings: list[dict[str, Any]] = []
         try:
             for sample in meter_value:
@@ -144,11 +153,11 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
                     raise ValueError("reading must be a string of 1 to 10 ASCII digits in Wh")
                 readings.append({"observed_at": sample["timestamp"], "energy_wh": int(raw)})
         except (KeyError, TypeError, ValueError) as exc:
-            raise PropertyConstraintViolationError("unsupported meter reading") from exc
+            raise PropertyConstraintViolationError(description="unsupported meter reading") from exc
         await session_request(
-            "POST",
-            f"/sessions/{transaction_id}/readings",
-            {
+            method="POST",
+            path=f"/sessions/{transaction_id}/readings",
+            payload={
                 "station_id": str(station_id),
                 "connector_id": connector_id,
                 "readings": readings,
@@ -156,18 +165,18 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
         )
         return call_result.MeterValues()
 
-    @on(Action.stop_transaction)  # type: ignore[misc]  # OCPP is untyped.
+    @on(action=Action.stop_transaction)  # type: ignore[misc]  # OCPP is untyped.
     async def stop_transaction(
         self, meter_stop: int, timestamp: str, transaction_id: int, **kwargs: Any
     ) -> Any:
         """Complete the matching station-owned session after validating the final meter."""
         station_id: UUID = await self.resolve_station_id()
         if kwargs.get("transaction_data"):
-            raise PropertyConstraintViolationError("transactionData is not supported")
+            raise PropertyConstraintViolationError(description="transactionData is not supported")
         await session_request(
-            "POST",
-            f"/sessions/{transaction_id}/stop",
-            {
+            method="POST",
+            path=f"/sessions/{transaction_id}/stop",
+            payload={
                 "station_id": str(station_id),
                 "stopped_at": timestamp,
                 "meter_stop_wh": meter_stop,

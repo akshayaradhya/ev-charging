@@ -17,16 +17,17 @@ LOCK_IDS: dict[Service, int] = {"station": 1730001, "session": 1730002}
 
 def migrate(service: Service) -> None:
     """Apply pending revisions atomically and serialize concurrent service startups."""
-    url: URL = make_url(os.environ["DATABASE_URL"]).set(drivername="postgresql+psycopg")
-    engine: Engine = create_engine(url, pool_pre_ping=True)
+    url: URL = make_url(name_or_url=os.environ["DATABASE_URL"]).set(drivername="postgresql+psycopg")
+    engine: Engine = create_engine(url=url, pool_pre_ping=True)
     config: Config = Config()
-    config.set_main_option("script_location", str(MIGRATIONS_ROOT / service))
+    config.set_main_option(name="script_location", value=str(MIGRATIONS_ROOT / service))
     try:
         with engine.begin() as connection:
             connection.execute(
-                text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": LOCK_IDS[service]}
+                statement=text(text="SELECT pg_advisory_xact_lock(:lock_id)"),
+                parameters={"lock_id": LOCK_IDS[service]},
             )
             config.attributes["connection"] = connection
-            command.upgrade(config, "head")
+            command.upgrade(config=config, revision="head")
     finally:
         engine.dispose()
