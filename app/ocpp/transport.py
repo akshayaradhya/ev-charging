@@ -18,14 +18,16 @@ async def ocpp(socket: WebSocket, ocpp_identity: str) -> None:
     if "ocpp1.6" not in socket.scope.get("subprotocols", []):
         await socket.close(code=1008)
         return
-    known: bool = await run_in_threadpool(station_exists, ocpp_identity)
-    if not known or ocpp_identity in connections:
+    is_station_registered: bool = await run_in_threadpool(station_exists, ocpp_identity)
+    # Only registered chargers may connect, and each may have one local connection.
+    if not is_station_registered or ocpp_identity in connections:
         await socket.close(code=1008)
         return
     # No await between the check and reservation: this is atomic in one event loop.
     connections.add(ocpp_identity)
     accepted: bool = False
     try:
+        # Confirm the offered OCPP subprotocol when accepting the WebSocket handshake.
         await socket.accept(subprotocol="ocpp1.6")
         accepted = True
         await run_in_threadpool(record_connection, ocpp_identity, "connected")

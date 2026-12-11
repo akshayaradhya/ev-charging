@@ -76,7 +76,7 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
             )
         return call_result.StatusNotification()
 
-    async def station_id(self, connector_id: int | None = None) -> UUID:
+    async def resolve_station_id(self, connector_id: int | None = None) -> UUID:
         """Require a booted charger and resolve its registered station/connector."""
         if not self.booted:
             raise SecurityError("BootNotification required first")
@@ -90,7 +90,7 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
         self, connector_id: int, id_tag: str, meter_start: int, timestamp: str, **kwargs: Any
     ) -> Any:
         """Accept demo tags after the session authority commits a transaction."""
-        station_id: UUID = await self.station_id(connector_id)
+        station_id: UUID = await self.resolve_station_id(connector_id)
         result: dict[str, Any] = await session_request(
             "POST",
             "/sessions",
@@ -114,16 +114,19 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
         **kwargs: Any,
     ) -> Any:
         """Store ordered cumulative whole-Wh import readings for an active transaction."""
-        station_id: UUID = await self.station_id(connector_id)
+        station_id: UUID = await self.resolve_station_id(connector_id)
         if transaction_id is None:
             raise PropertyConstraintViolationError("transactionId is required")
         readings: list[dict[str, Any]] = []
         try:
             for sample in meter_value:
+                # The OCPP library converts wire key sampledValue to sampled_value.
                 values: list[dict[str, Any]] = sample["sampled_value"]
                 if len(values) != 1:
                     raise ValueError("exactly one sampled value is supported")
                 value: dict[str, Any] = values[0]
+                # Energy.Active.Import.Register is OCPP's cumulative grid-to-charger
+                # energy reading. We accept raw Wh; omitted fields use OCPP defaults.
                 if (
                     value.get("measurand", "Energy.Active.Import.Register")
                     != "Energy.Active.Import.Register"
@@ -131,9 +134,14 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
                     or value.get("format", "Raw") != "Raw"
                 ):
                     raise ValueError("only raw import register readings in Wh are supported")
-                raw: str = value["value"]
-                if not raw.isascii() or not raw.isdigit() or len(raw) > 10:
-                    raise ValueError("reading must be whole nonnegative Wh")
+                raw: object = value["value"]
+                if (
+                    not isinstance(raw, str)
+                    or not raw.isascii()
+                    or not raw.isdigit()
+                    or len(raw) > 10
+                ):
+                    raise ValueError("reading must be a string of 1 to 10 ASCII digits in Wh")
                 readings.append({"observed_at": sample["timestamp"], "energy_wh": int(raw)})
         except (KeyError, TypeError, ValueError) as exc:
             raise PropertyConstraintViolationError("unsupported meter reading") from exc
@@ -153,7 +161,7 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
         self, meter_stop: int, timestamp: str, transaction_id: int, **kwargs: Any
     ) -> Any:
         """Complete the matching station-owned session after validating the final meter."""
-        station_id: UUID = await self.station_id()
+        station_id: UUID = await self.resolve_station_id()
         if kwargs.get("transaction_data"):
             raise PropertyConstraintViolationError("transactionData is not supported")
         await session_request(
