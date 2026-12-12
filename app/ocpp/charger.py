@@ -11,7 +11,7 @@ from ocpp.routing import on
 from ocpp.v16 import ChargePoint, call_result
 from ocpp.v16.enums import Action
 
-from app.session_client import session_request
+from app.sessions.client import session_request
 from app.stations.repository import record_boot, record_status, resolve_station
 
 

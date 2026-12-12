@@ -6,7 +6,7 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, HTTPException
 
-from app.session_client import SESSION_SERVICE_URL
+from app.sessions.client import SESSION_SERVICE_URL
 
 router: APIRouter = APIRouter()
 
