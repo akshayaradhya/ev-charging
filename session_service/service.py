@@ -1,6 +1,7 @@
 """Execute session decisions within their database and idempotency transactions."""
 
 from datetime import datetime
+from functools import partial
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -27,6 +28,19 @@ def ready() -> dict[str, str]:
     return {"status": "ready"}
 
 
+def create_session(conn: psycopg.Connection[dict[str, Any]], data: StartSession) -> dict[str, Any]:
+    """Insert a session using the caller's transaction and return its response snapshot."""
+    row: dict[str, Any] | None = conn.execute(
+        query="""INSERT INTO charging_sessions
+           (id, station_id, connector_id, state, started_at, meter_start_wh)
+           VALUES (%s, %s, %s, 'active', %s, %s) RETURNING *""",
+        params=(uuid4(), data.station_id, data.connector_id, data.started_at, data.meter_start_wh),
+    ).fetchone()
+    if row is None:
+        raise RuntimeError("insert did not return a session")
+    return session_view(conn=conn, row=row).model_dump(mode="json")
+
+
 def start(
     data: StartSession,
     operation_id: UUID | None = None,
@@ -34,27 +48,12 @@ def start(
     """Commit a start once per internal key; the database arbitrates concurrent starts."""
     try:
         with connect() as conn:
-
-            def apply() -> dict[str, Any]:
-                """Create the session and return its original response snapshot."""
-                row: dict[str, Any] | None = conn.execute(
-                    query="""INSERT INTO charging_sessions
-                       (id, station_id, connector_id, state, started_at, meter_start_wh)
-                       VALUES (%s, %s, %s, 'active', %s, %s) RETURNING *""",
-                    params=(
-                        uuid4(),
-                        data.station_id,
-                        data.connector_id,
-                        data.started_at,
-                        data.meter_start_wh,
-                    ),
-                ).fetchone()
-                if row is None:
-                    raise RuntimeError("insert did not return a session")
-                return session_view(conn=conn, row=row).model_dump(mode="json")
-
             response: dict[str, Any] = perform_once(
-                conn=conn, operation_id=operation_id, operation="start", request=data, apply=apply
+                conn=conn,
+                operation_id=operation_id,
+                operation="start",
+                request=data,
+                apply=partial(create_session, conn=conn, data=data),
             )
             view: SessionView = SessionView.model_validate(obj=response)
         return view
