@@ -35,7 +35,7 @@ def station(station_id: str) -> StationObservation:
     try:
         station_uuid: UUID = UUID(station_id)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail="station not found") from exc
+        raise HTTPException(status_code=422, detail=f"Invalid Station ID: {station_id}") from exc
     row: dict[str, Any] | None = find_station(station_id=station_uuid)
     if row is None:
         raise HTTPException(status_code=404, detail="station not found")

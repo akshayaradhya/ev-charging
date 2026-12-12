@@ -26,6 +26,8 @@ curl -sS http://localhost:8000/stations/REPLACE_WITH_ID
 
 While connected the response contains `connection_state: connected`, `boot_at`, and a connector with `status: Available` and `received_at`. After disconnect the last status remains, and connection state becomes `disconnected`. Interactive API documentation is at http://localhost:8000/docs. Identity must be unique; repeat the demo with a new identity or use the existing ID.
 
+Station lookups return HTTP 422 for a malformed station UUID and 404 for a valid UUID that is not registered. The session service readiness endpoint (`GET /health/ready`) returns HTTP 503 when its database cannot be reached.
+
 Run the end-to-end test, including an application restart, against a real PostgreSQL container:
 
 ```sh

@@ -14,9 +14,16 @@ from session_service.repository import latest_reading, locked_session, session_v
 
 
 def ready() -> dict[str, str]:
-    """Confirm that the session database can answer a query."""
-    with connect() as conn:
-        conn.execute(query="SELECT 1")
+    """Report whether the session database can answer a query."""
+    try:
+        with connect() as conn:
+            conn.execute(query="SELECT 1")
+    except psycopg.Error as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="session database unavailable",
+        ) from exc
+
     return {"status": "ready"}
 
 
