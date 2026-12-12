@@ -1,4 +1,4 @@
-"""A small OCPP 1.6 charger that boots and reports one available connector."""
+"""Simulates an OCPP 1.6 charger that starts up and reports an available connector."""
 
 import argparse
 import asyncio
