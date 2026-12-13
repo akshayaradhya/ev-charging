@@ -6,7 +6,7 @@ from typing import Any
 
 from activity_service.repository import record_activity
 from common.broker import QUEUE, connect_broker, declare_queue
-from common.events import SessionEvent
+from common.events import EVENT_ADAPTER, ActivityEvent
 from migrations.runner import migrate
 
 logger: logging.Logger = logging.getLogger(__name__)
@@ -14,7 +14,7 @@ logger: logging.Logger = logging.getLogger(__name__)
 
 def consume(channel: Any, method: Any, properties: Any, body: bytes) -> None:
     """Acknowledge only after the activity transaction commits."""
-    event: SessionEvent = SessionEvent.model_validate_json(body)
+    event: ActivityEvent = EVENT_ADAPTER.validate_json(body)
     record_activity(event=event)
     channel.basic_ack(delivery_tag=method.delivery_tag)
 

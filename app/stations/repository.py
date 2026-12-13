@@ -2,11 +2,13 @@
 
 from datetime import datetime
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from common.db import connect
+from common.events import StationEvent
 
 
 def register_station(station_id: UUID, ocpp_identity: str, connectors: list[int]) -> None:
@@ -63,13 +65,27 @@ def resolve_station(ocpp_identity: str, connector_id: int | None = None) -> UUID
 
 
 def record_connection(ocpp_identity: str, state: Literal["connected", "disconnected"]) -> None:
-    """Persist the latest transport observation for a registered station."""
+    """Commit the transport observation and its event in one transaction."""
     with connect() as conn:
-        conn.execute(
+        row: dict[str, Any] | None = conn.execute(
             query="UPDATE stations SET connection_state = %s, connection_observed_at = now() "
-            "WHERE ocpp_identity = %s",
+            "WHERE ocpp_identity = %s RETURNING id, connection_observed_at",
             params=(state, ocpp_identity),
-        )
+        ).fetchone()
+        if row is not None:
+            event_type: Literal["station.connected", "station.disconnected"] = (
+                "station.connected" if state == "connected" else "station.disconnected"
+            )
+            event: StationEvent = StationEvent(
+                event_id=uuid4(),
+                event_type=event_type,
+                station_id=row["id"],
+                occurred_at=row["connection_observed_at"],
+            )
+            conn.execute(
+                query="INSERT INTO station_outbox (event_id, payload) VALUES (%s, %s)",
+                params=(event.event_id, Jsonb(obj=event.model_dump(mode="json"))),
+            )
 
 
 def record_boot(ocpp_identity: str, observed_at: datetime) -> None:
@@ -84,13 +100,30 @@ def record_boot(ocpp_identity: str, observed_at: datetime) -> None:
 def record_status(
     ocpp_identity: str, connector_id: int, error_code: str, status: str, timestamp: str | None
 ) -> bool:
-    """Store the latest received physical connector report, returning whether it exists."""
+    """Commit the latest physical connector report and its event together."""
     with connect() as conn:
         result: psycopg.Cursor[dict[str, Any]] = conn.execute(
             query="""UPDATE connectors SET status = %s, error_code = %s,
                device_timestamp = %s, received_at = now()
                WHERE station_id = (SELECT id FROM stations WHERE ocpp_identity = %s)
-               AND connector_id = %s""",
+               AND connector_id = %s RETURNING station_id, received_at, device_timestamp""",
             params=(status, error_code, timestamp, ocpp_identity, connector_id),
         )
-        return result.rowcount == 1
+        row: dict[str, Any] | None = result.fetchone()
+        if row is None:
+            return False
+        event: StationEvent = StationEvent(
+            event_id=uuid4(),
+            event_type="connector.status_reported",
+            station_id=row["station_id"],
+            occurred_at=row["received_at"],
+            connector_id=connector_id,
+            status=status,
+            error_code=error_code,
+            device_timestamp=row["device_timestamp"],
+        )
+        conn.execute(
+            query="INSERT INTO station_outbox (event_id, payload) VALUES (%s, %s)",
+            params=(event.event_id, Jsonb(obj=event.model_dump(mode="json"))),
+        )
+        return True

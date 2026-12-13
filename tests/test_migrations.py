@@ -25,7 +25,7 @@ def test_baselines_apply_once_with_concurrent_startups(isolated_database: str) -
     migrate(service="station")
     with psycopg.connect(conninfo=isolated_database) as conn:
         assert conn.execute(query="SELECT version_num FROM alembic_station_version").fetchone() == (
-            "station_ocpp_id",
+            "station_activity_outbox",
         )
         assert conn.execute(query="SELECT version_num FROM alembic_session_version").fetchone() == (
             "session_activity_outbox",
@@ -37,6 +37,7 @@ def test_baselines_apply_once_with_concurrent_startups(isolated_database: str) -
             "session_meter_readings",
             "session_operations",
             "session_outbox",
+            "station_outbox",
             "session_history_by_station",
             "one_active_session_per_connector",
         ):
@@ -162,6 +163,81 @@ def test_session_outbox_upgrade_preserves_sessions(isolated_database: str) -> No
             assert (
                 connection.execute(
                     statement=text(text="SELECT count(*) FROM session_outbox")
+                ).scalar_one()
+                == 0
+            )
+    finally:
+        engine.dispose()
+
+
+def test_activity_upgrade_preserves_existing_event(isolated_database: str) -> None:
+    """Existing session activity survives the station-observation upgrade."""
+    engine: Engine = create_engine(
+        url=make_url(name_or_url=isolated_database).set(drivername="postgresql+psycopg")
+    )
+    config: Config = Config()
+    config.set_main_option(name="script_location", value=str(MIGRATIONS_ROOT / "activity"))
+    event_id: UUID = uuid4()
+    try:
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            command.upgrade(config=config, revision="activity_base")
+            connection.execute(
+                statement=text(
+                    text="INSERT INTO session_activity (event_id, event_type, session_id, "
+                    "transaction_id, station_id, connector_id, occurred_at) "
+                    "VALUES (:id, 'session.started', :session, 1, :station, 1, now())"
+                ),
+                parameters={"id": event_id, "session": uuid4(), "station": uuid4()},
+            )
+        migrate(service="activity")
+        with engine.connect() as connection:
+            row = connection.execute(
+                statement=text(
+                    text="SELECT event_type, source FROM session_activity WHERE event_id = :id"
+                ),
+                parameters={"id": event_id},
+            ).one()
+            assert row == ("session.started", "session-service")
+    finally:
+        engine.dispose()
+
+
+def test_station_outbox_upgrade_preserves_observations(isolated_database: str) -> None:
+    """The outbox migration retains existing registrations and connector reports."""
+    engine: Engine = create_engine(
+        url=make_url(name_or_url=isolated_database).set(drivername="postgresql+psycopg")
+    )
+    config: Config = Config()
+    config.set_main_option(name="script_location", value=str(MIGRATIONS_ROOT / "station"))
+    station_id: UUID = uuid4()
+    try:
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            command.upgrade(config=config, revision="station_ocpp_id")
+            connection.execute(
+                statement=text(text="INSERT INTO stations (id, ocpp_identity) VALUES (:id, 'old')"),
+                parameters={"id": station_id},
+            )
+            connection.execute(
+                statement=text(
+                    text="INSERT INTO connectors (station_id, connector_id, status) "
+                    "VALUES (:id, 1, 'Available')"
+                ),
+                parameters={"id": station_id},
+            )
+        migrate(service="station")
+        with engine.connect() as connection:
+            assert (
+                connection.execute(
+                    statement=text(text="SELECT status FROM connectors WHERE station_id = :id"),
+                    parameters={"id": station_id},
+                ).scalar_one()
+                == "Available"
+            )
+            assert (
+                connection.execute(
+                    statement=text(text="SELECT count(*) FROM station_outbox")
                 ).scalar_one()
                 == 0
             )

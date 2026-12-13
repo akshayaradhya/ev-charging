@@ -64,6 +64,6 @@ The session starts at 10,000 Wh, reports 12,000 Wh and stops at 13,500 Wh, so th
 
 You can also query the 100 most recent sessions for a station at `GET /stations/{station_id}/sessions`.
 
-Session start and completion events are published asynchronously to a separate activity view. Query `curl -sS http://localhost:8002/stations/REPLACE_WITH_ID/activity` after running a session. Entries may be delayed; the authoritative session remains available through the session API. See [session activity](docs/session-activity.md) for delivery and recovery limits.
+Station connection observations, charger-reported connector status, and session start and completion events are published asynchronously to a separate activity view. Query `curl -sS http://localhost:8002/stations/REPLACE_WITH_ID/activity` after running a session. Entries may be delayed; the authoritative session remains available through the session API. See [session activity](docs/session-activity.md) for delivery and recovery limits.
 
 Internal gateway-to-session writes retry once with a transactionally stored operation ID; this does not identify a charger retry after a lost OCPP response. See [session design](docs/session-slice.md) for the recovery boundary.

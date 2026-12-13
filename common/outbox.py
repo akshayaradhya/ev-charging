@@ -10,7 +10,7 @@ import pika
 from common.broker import QUEUE, connect_broker, declare_queue
 from common.db import connect
 
-OutboxOwner = Literal["session"]
+OutboxOwner = Literal["session", "station"]
 logger: logging.Logger = logging.getLogger(__name__)
 
 
@@ -19,9 +19,12 @@ def publish_one(channel: Any, owner: OutboxOwner) -> bool:
     select_query: str = {
         "session": "SELECT event_id, payload FROM session_outbox WHERE published_at IS NULL "
         "ORDER BY created_at, event_id FOR UPDATE SKIP LOCKED LIMIT 1",
+        "station": "SELECT event_id, payload FROM station_outbox WHERE published_at IS NULL "
+        "ORDER BY created_at, event_id FOR UPDATE SKIP LOCKED LIMIT 1",
     }[owner]
     update_query: str = {
         "session": "UPDATE session_outbox SET published_at = now() WHERE event_id = %s",
+        "station": "UPDATE station_outbox SET published_at = now() WHERE event_id = %s",
     }[owner]
     with connect() as conn:
         row: dict[str, Any] | None = conn.execute(query=select_query).fetchone()
