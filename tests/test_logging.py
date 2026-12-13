@@ -1,0 +1,58 @@
+"""Exercise correlation and safe context in application logs."""
+
+import asyncio
+import io
+import json
+import logging
+from typing import Any
+
+import httpx
+import pytest
+
+from app.sessions.client import session_request
+from common.logging import EventFormatter
+
+
+def test_retry_logs_share_operation_id_without_exposing_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed attempt and successful retry can be joined without payloads or URLs."""
+    attempts: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Fail once with a sensitive error, then return a session."""
+        attempts.append(request.headers["Idempotency-Key"])
+        if len(attempts) == 1:
+            raise httpx.ConnectError("secret-url-and-payload", request=request)
+        return httpx.Response(status_code=200, json={"transaction_id": 42})
+
+    original: type[httpx.AsyncClient] = httpx.AsyncClient
+
+    def client_factory(**kwargs: Any) -> httpx.AsyncClient:
+        """Use a deterministic session service transport."""
+        return original(transport=httpx.MockTransport(handler=handle), **kwargs)
+
+    monkeypatch.setattr(target=httpx, name="AsyncClient", value=client_factory)
+    output: io.StringIO = io.StringIO()
+    handler: logging.StreamHandler[io.StringIO] = logging.StreamHandler(stream=output)
+    handler.setFormatter(EventFormatter())
+    logger: logging.Logger = logging.getLogger("ev.gateway")
+    logger.addHandler(handler)
+    original_level: int = logger.level
+    logger.setLevel(logging.INFO)
+    try:
+        result: dict[str, Any] = asyncio.run(
+            session_request(method="POST", path="/sessions", payload={"secret": "charger-secret"})
+        )
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(original_level)
+    records: list[dict[str, Any]] = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert result["transaction_id"] == 42
+    assert attempts[0] == attempts[1] == records[0]["operation_id"] == records[1]["operation_id"]
+    assert [record["event"] for record in records] == [
+        "session.request_failed",
+        "session.request_succeeded",
+    ]
+    assert records[1]["transaction_id"] == 42
+    assert "secret" not in output.getvalue()

@@ -1,5 +1,6 @@
 """Execute session decisions within their database and idempotency transactions."""
 
+import logging
 from datetime import datetime
 from functools import partial
 from typing import Any, Literal
@@ -9,10 +10,27 @@ import psycopg
 from fastapi import HTTPException
 
 from common.db import connect
+from common.logging import log_event
 from session_service.events import record_event
 from session_service.models import MeterUpdate, SessionView, StartSession, StopSession
 from session_service.operations import perform_once
 from session_service.repository import latest_reading, locked_session, session_view
+
+logger: logging.Logger = logging.getLogger("ev.session")
+
+
+def log_result(operation: str, view: SessionView, operation_id: UUID | None) -> None:
+    """Record a response only after the session transaction commits."""
+    log_event(
+        logger,
+        logging.INFO,
+        "session.operation_succeeded",
+        operation=operation,
+        operation_id=str(operation_id) if operation_id else None,
+        session_id=str(view.id),
+        station_id=str(view.station_id),
+        transaction_id=view.transaction_id,
+    )
 
 
 def ready() -> dict[str, str]:
@@ -61,10 +79,20 @@ def start(
                 apply=partial(create_session, conn=conn, data=data, operation_id=operation_id),
             )
             view: SessionView = SessionView.model_validate(obj=response)
+        log_result(operation="start", view=view, operation_id=operation_id)
         return view
     except psycopg.errors.UniqueViolation as exc:
         if exc.diag.constraint_name != "one_active_session_per_connector":
             raise
+        log_event(
+            logger,
+            logging.INFO,
+            "session.operation_rejected",
+            operation="start",
+            operation_id=str(operation_id) if operation_id else None,
+            station_id=str(data.station_id),
+            status_code=409,
+        )
         raise HTTPException(
             status_code=409, detail="connector already has an active session"
         ) from exc
@@ -108,7 +136,9 @@ def add_readings(
             request=data,
             apply=apply,
         )
-        return SessionView.model_validate(obj=response)
+        view: SessionView = SessionView.model_validate(obj=response)
+    log_result(operation="readings", view=view, operation_id=operation_id)
+    return view
 
 
 def stop(
@@ -151,7 +181,9 @@ def stop(
             request=data,
             apply=apply,
         )
-        return SessionView.model_validate(obj=response)
+        view: SessionView = SessionView.model_validate(obj=response)
+    log_result(operation="stop", view=view, operation_id=operation_id)
+    return view
 
 
 def get_session(transaction_id: int) -> SessionView:
