@@ -9,6 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from app.db import initialize
 from app.ocpp.transport import router as ocpp_router
 from app.sessions.api import router as session_router
+from app.stations.activity import router as activity_router
 from app.stations.api import router as station_router
 
 
@@ -21,5 +22,6 @@ async def gateway_lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app: FastAPI = FastAPI(lifespan=gateway_lifespan)
 app.include_router(router=station_router)
+app.include_router(router=activity_router)
 app.include_router(router=session_router)
 app.include_router(router=ocpp_router)

@@ -41,6 +41,33 @@ def find_station(station_id: UUID) -> dict[str, Any] | None:
     return row
 
 
+def list_stations(after_id: UUID | None, limit: int) -> tuple[list[dict[str, Any]], UUID | None]:
+    """Return a UUID-ordered page of stations and their latest connector observations."""
+    with connect() as conn:
+        rows: list[dict[str, Any]] = conn.execute(
+            query="SELECT * FROM stations WHERE (%s::uuid IS NULL OR id > %s) ORDER BY id LIMIT %s",
+            params=(after_id, after_id, limit + 1),
+        ).fetchall()
+        has_more: bool = len(rows) > limit
+        page: list[dict[str, Any]] = rows[:limit]
+        station_ids: list[UUID] = [row["id"] for row in page]
+        connectors: list[dict[str, Any]] = conn.execute(
+            query="SELECT station_id, connector_id, status, error_code, device_timestamp, "
+            "received_at FROM connectors WHERE station_id = ANY(%s::uuid[]) "
+            "ORDER BY station_id, connector_id",
+            params=(station_ids,),
+        ).fetchall()
+        by_station: dict[UUID, list[dict[str, Any]]] = {
+            station_id: [] for station_id in station_ids
+        }
+        for connector in connectors:
+            by_station[connector["station_id"]].append(connector)
+        for row in page:
+            row["connectors"] = by_station[row["id"]]
+        next_after: UUID | None = station_ids[-1] if has_more else None
+    return page, next_after
+
+
 def station_exists(ocpp_identity: str) -> bool:
     """Check whether an OCPP identity has been registered."""
     with connect() as conn:

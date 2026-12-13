@@ -20,13 +20,16 @@ Interactive API schemas are at `http://localhost:8000/docs` and `http://localhos
 After registering a station and running the simulator's `--session` example from the README, use the returned station UUID and printed transaction ID:
 
 ```sh
+curl -sS http://localhost:8000/stations
 curl -sS http://localhost:8000/stations/REPLACE_WITH_STATION_ID
 curl -sS http://localhost:8000/sessions/REPLACE_WITH_TRANSACTION_ID
-curl -sS http://localhost:8000/stations/REPLACE_WITH_STATION_ID/sessions
-curl -sS http://localhost:8002/stations/REPLACE_WITH_STATION_ID/activity
+curl -sS 'http://localhost:8000/stations/REPLACE_WITH_STATION_ID/sessions?state=active'
+curl -sS http://localhost:8000/stations/REPLACE_WITH_STATION_ID/activity
 ```
 
-The session query is authoritative for accepted session state and readings. The activity query is a derived history of connection observations, charger status reports, and session start and completion events. Ordering and retention limits are described in [station activity](session-activity.md). A disconnection does not stop a session; the simulator and platform do not automatically reconcile every uncertain physical outcome.
+The session query is authoritative for accepted session state and readings. Station session history supports `state=active` and `state=completed` filters; to walk older results, pass the last transaction ID from a page as `before_transaction_id`. Each page has at most 100 entries in descending transaction-ID order, and an empty page ends the walk. The activity query is a derived history of connection observations, charger status reports, and session start and completion events. Ordering and retention limits are described in [station activity](session-activity.md). A disconnection does not stop a session; the simulator and platform do not automatically reconcile every uncertain physical outcome.
+
+To exercise an interruption, use `--session --disconnect-after-start` with a registered simulator identity, then inspect its station, recent sessions and activity using the queries above. The simulator closes the socket after an accepted start, without sending a stop; the resulting active session requires human investigation, and no final physical meter reading is inferred. The activity proxy may lag and returns 503 for a connection failure or 502 for an upstream error or invalid response. The station list uses UUID cursor pagination, not a point-in-time snapshot; observations can change during a read and concurrent registrations before a cursor may be missed. An empty activity list does not establish that a station exists.
 
 ## Tests and cleanup
 

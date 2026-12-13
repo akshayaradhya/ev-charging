@@ -1,14 +1,17 @@
 """Operator endpoints that proxy authoritative session views."""
 
-from typing import Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import TypeAdapter, ValidationError
 
 from app.sessions.client import SESSION_SERVICE_URL
+from app.sessions.models import SessionObservation
 
 router: APIRouter = APIRouter()
+SESSION_LIST: TypeAdapter[list[SessionObservation]] = TypeAdapter(list[SessionObservation])
 
 
 @router.get(path="/sessions/{transaction_id}")
@@ -27,15 +30,36 @@ async def get_session(transaction_id: int) -> dict[str, Any]:
     return body
 
 
-@router.get(path="/stations/{station_id}/sessions")
-async def list_sessions(station_id: UUID) -> list[dict[str, Any]]:
-    """List up to 100 recent sessions for a station through the operator API."""
+@router.get(path="/stations/{station_id}/sessions", response_model=list[SessionObservation])
+async def list_sessions(
+    station_id: UUID,
+    state: Annotated[
+        Literal["active", "completed"] | None,
+        Query(description="Filter by authoritative session state."),
+    ] = None,
+    before_transaction_id: Annotated[
+        int | None,
+        Query(gt=0, le=2_147_483_647, description="Continue before this transaction ID."),
+    ] = None,
+) -> list[SessionObservation]:
+    """Proxy a page of station sessions, optionally filtered by state."""
+    params: dict[str, str | int] = {}
+    if state is not None:
+        params["state"] = state
+    if before_transaction_id is not None:
+        params["before_transaction_id"] = before_transaction_id
     try:
         async with httpx.AsyncClient(base_url=SESSION_SERVICE_URL, timeout=5.0) as client:
-            response: httpx.Response = await client.get(url=f"/stations/{station_id}/sessions")
+            response: httpx.Response = await client.get(
+                url=f"/stations/{station_id}/sessions", params=params
+            )
     except httpx.RequestError as exc:
         raise HTTPException(status_code=503, detail="session service unavailable") from exc
-    if response.is_error:
+    if not response.is_success:
         raise HTTPException(status_code=502, detail="session service failed")
-    body: list[dict[str, Any]] = response.json()
-    return body
+    try:
+        return SESSION_LIST.validate_json(response.content)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=502, detail="session service returned invalid data"
+        ) from exc

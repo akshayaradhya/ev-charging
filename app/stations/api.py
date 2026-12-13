@@ -1,15 +1,29 @@
 """Operator endpoints for station registration and observations."""
 
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 import psycopg
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
-from app.stations.models import RegisteredStation, Registration, StationObservation
-from app.stations.repository import find_station, register_station
+from app.stations.models import RegisteredStation, Registration, StationObservation, StationPage
+from app.stations.repository import find_station, list_stations, register_station
 
 router: APIRouter = APIRouter()
+
+
+@router.get(path="/stations", response_model=StationPage)
+def stations(
+    limit: Annotated[int, Query(ge=1, le=100, description="Maximum stations per page.")] = 50,
+    after_id: Annotated[UUID | None, Query(description="Continue after this station UUID.")] = None,
+) -> StationPage:
+    """List registered stations with their last-known observations."""
+    rows: list[dict[str, Any]]
+    next_after: UUID | None
+    rows, next_after = list_stations(after_id=after_id, limit=limit)
+    return StationPage(
+        stations=[StationObservation.model_validate(obj=row) for row in rows], next_after=next_after
+    )
 
 
 @router.post(path="/stations", status_code=201, response_model=RegisteredStation)

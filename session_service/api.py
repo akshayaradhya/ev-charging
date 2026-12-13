@@ -1,9 +1,9 @@
 """Internal HTTP endpoints for the charging-session service."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Header, Query
 
 from session_service import service
 from session_service.models import MeterUpdate, SessionView, StartSession, StopSession
@@ -53,6 +53,18 @@ def get_session(transaction_id: int) -> SessionView:
 
 
 @router.get(path="/stations/{station_id}/sessions", response_model=list[SessionView])
-def list_sessions(station_id: UUID) -> list[SessionView]:
-    """Return recent sessions for a station."""
-    return service.list_sessions(station_id=station_id)
+def list_sessions(
+    station_id: UUID,
+    state: Annotated[
+        Literal["active", "completed"] | None,
+        Query(description="Filter by authoritative session state."),
+    ] = None,
+    before_transaction_id: Annotated[
+        int | None,
+        Query(gt=0, le=2_147_483_647, description="Continue before this transaction ID."),
+    ] = None,
+) -> list[SessionView]:
+    """Return a page of station sessions, newest transaction ID first."""
+    return service.list_sessions(
+        station_id=station_id, state=state, before_transaction_id=before_transaction_id
+    )
