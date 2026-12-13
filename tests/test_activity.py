@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -172,3 +172,252 @@ def test_consumer_process_restart_processes_queued_event(isolated_database: str)
         }
     finally:
         connection.close()
+
+
+def test_station_observations_and_session_timeline(isolated_database: str) -> None:
+    """Run the actual gateway, publishers and consumer and query the combined history."""
+    import subprocess
+    import sys
+    import time
+
+    import httpx
+
+    from tests.test_end_to_end import free_port, start_server, stop_server
+
+    migrate(service="station")
+    migrate(service="session")
+    migrate(service="activity")
+    broker: Any = connect_broker()
+    channel: Any = broker.channel()
+    declare_queue(channel=channel)
+    channel.queue_purge(queue=QUEUE)
+    broker.close()
+    port: int = free_port()
+    session_port: int = free_port()
+    service: subprocess.Popen[bytes] = start_server(
+        port=session_port, module="session_service.main:app"
+    )
+    gateway: subprocess.Popen[bytes] | None = None
+    workers: list[subprocess.Popen[bytes]] = []
+    try:
+        gateway = start_server(port=port, session_url=f"http://127.0.0.1:{session_port}")
+        for module in (
+            "session_service.publisher",
+            "app.stations.publisher",
+            "activity_service.consumer",
+        ):
+            workers.append(
+                subprocess.Popen(
+                    args=[sys.executable, "-m", module],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            )
+        identity: str = f"timeline-{uuid4().hex}"
+        response: httpx.Response = httpx.post(
+            url=f"http://127.0.0.1:{port}/stations",
+            json={"ocpp_identity": identity, "connectors": [1]},
+        )
+        assert response.status_code == 201
+        station_id: str = response.json()["id"]
+        result: subprocess.CompletedProcess[str] = subprocess.run(
+            args=[
+                sys.executable,
+                "-m",
+                "app.simulator",
+                "--url",
+                f"ws://127.0.0.1:{port}/ocpp",
+                "--ocpp-identity",
+                identity,
+                "--hold",
+                "0",
+                "--session",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        assert "Completed transaction:" in result.stdout
+        deadline: float = time.monotonic() + 20
+        with TestClient(app=app) as client:
+            while time.monotonic() < deadline:
+                assert all(worker.poll() is None for worker in workers)
+                response = client.get(url=f"/stations/{station_id}/activity")
+                assert response.status_code == 200
+                entries: list[dict[str, Any]] = response.json()
+                if len(entries) >= 5:
+                    break
+                time.sleep(0.1)
+        assert {item["event_type"] for item in entries} == {
+            "station.connected",
+            "connector.status_reported",
+            "session.started",
+            "session.completed",
+            "station.disconnected",
+        }
+        status: dict[str, Any] = next(
+            item for item in entries if item["event_type"] == "connector.status_reported"
+        )
+        assert status["source"] == "station-gateway"
+        assert status["connector_id"] == 1 and status["status"] == "Available"
+        assert status["error_code"] == "NoError"
+        assert status["session_id"] is None
+        assert (
+            next(item["energy_wh"] for item in entries if item["event_type"] == "session.completed")
+            == 3500
+        )
+    finally:
+        for worker in workers:
+            worker.terminate()
+        for worker in workers:
+            worker.wait(timeout=10)
+        if gateway is not None:
+            stop_server(process=gateway)
+        stop_server(process=service)
+
+
+def test_observation_and_event_roll_back_together(isolated_database: str) -> None:
+    """A failing outbox insert cannot leave a committed connection or connector observation."""
+    import psycopg
+
+    from app.stations.repository import (
+        find_station,
+        record_connection,
+        record_status,
+        register_station,
+    )
+    from common.db import connect
+
+    migrate(service="station")
+    station_id = uuid4()
+    register_station(station_id=station_id, ocpp_identity="rollback", connectors=[1])
+    with connect() as conn:
+        conn.execute(query="ALTER TABLE station_outbox ADD CONSTRAINT reject_event CHECK (false)")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        record_connection(ocpp_identity="rollback", state="connected")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        record_status(
+            ocpp_identity="rollback",
+            connector_id=1,
+            error_code="NoError",
+            status="Available",
+            timestamp=None,
+        )
+    station: dict[str, Any] | None = find_station(station_id=station_id)
+    assert station is not None
+    assert station["connection_state"] == "unknown"
+    assert station["connectors"][0]["status"] is None
+    with connect() as conn:
+        count: dict[str, Any] | None = conn.execute(
+            query="SELECT count(*) AS count FROM station_outbox"
+        ).fetchone()
+        assert count is not None and count["count"] == 0
+
+
+def test_disconnect_preserves_active_session_and_reported_fault(isolated_database: str) -> None:
+    """Record the observation without inventing a stop or losing device report details."""
+    from app.stations.repository import record_connection, record_status, register_station
+    from common.db import connect
+    from common.events import EVENT_ADAPTER, StationEvent
+    from session_service.service import get_session
+
+    migrate(service="station")
+    migrate(service="session")
+    station_id: UUID = uuid4()
+    register_station(station_id=station_id, ocpp_identity="fault", connectors=[1])
+    record_connection(ocpp_identity="fault", state="connected")
+    session = start(
+        data=StartSession(
+            station_id=station_id, connector_id=1, started_at=datetime.now(UTC), meter_start_wh=10
+        )
+    )
+    assert record_status(
+        ocpp_identity="fault",
+        connector_id=1,
+        error_code="GroundFailure",
+        status="Faulted",
+        timestamp="2026-01-01T12:00:00Z",
+    )
+    record_connection(ocpp_identity="fault", state="disconnected")
+    assert get_session(transaction_id=session.transaction_id).state == "active"
+    with connect() as conn:
+        rows: list[dict[str, Any]] = conn.execute(
+            query="SELECT payload FROM station_outbox ORDER BY created_at, event_id"
+        ).fetchall()
+    events: list[StationEvent] = []
+    for row in rows:
+        event = EVENT_ADAPTER.validate_python(row["payload"])
+        assert isinstance(event, StationEvent)
+        events.append(event)
+    assert {event.event_type for event in events} == {
+        "station.connected",
+        "station.disconnected",
+        "connector.status_reported",
+    }
+    report: StationEvent = next(
+        event for event in events if event.event_type == "connector.status_reported"
+    )
+    assert report.status == "Faulted" and report.error_code == "GroundFailure"
+    assert report.device_timestamp == datetime(2026, 1, 1, 12, tzinfo=UTC)
+
+
+def test_station_publication_retry_is_deduplicated(isolated_database: str) -> None:
+    """A station publisher failure after broker confirmation keeps the same event pending."""
+    from app.stations.repository import record_connection, register_station
+    from common.events import EVENT_ADAPTER
+    from common.outbox import publish_one as publish_outbox
+
+    migrate(service="station")
+    migrate(service="activity")
+    station_id: UUID = uuid4()
+    register_station(station_id=station_id, ocpp_identity="station-retry", connectors=[1])
+    record_connection(ocpp_identity="station-retry", state="connected")
+    connection: Any = connect_broker()
+    try:
+        channel: Any = connection.channel()
+        declare_queue(channel=channel)
+        channel.queue_purge(queue=QUEUE)
+        channel.confirm_delivery()
+
+        class FailAfterPublish:
+            """Raise after the broker confirms publication, before the outbox commit."""
+
+            def basic_publish(self, **kwargs: Any) -> None:
+                channel.basic_publish(**kwargs)
+                raise RuntimeError("publisher interrupted")
+
+        with pytest.raises(RuntimeError, match="publisher interrupted"):
+            publish_outbox(channel=FailAfterPublish(), owner="station")
+        assert publish_outbox(channel=channel, owner="station")
+        assert not publish_outbox(channel=channel, owner="station")
+        for _ in range(2):
+            method: Any
+            properties: Any
+            body: bytes
+            method, properties, body = channel.basic_get(queue=QUEUE, auto_ack=False)
+            assert method is not None
+            record_activity(event=EVENT_ADAPTER.validate_json(body))
+            channel.basic_ack(delivery_tag=method.delivery_tag)
+        entries = activity(station_id=station_id)
+        assert len(entries) == 1
+        assert entries[0].event_type == "station.connected"
+    finally:
+        connection.close()
+
+
+def test_incomplete_station_event_is_rejected() -> None:
+    """The activity consumer cannot accept a status event missing its report."""
+    from pydantic import ValidationError
+
+    from common.events import EVENT_ADAPTER
+
+    with pytest.raises(ValidationError):
+        EVENT_ADAPTER.validate_python(
+            {
+                "event_id": str(uuid4()),
+                "event_type": "connector.status_reported",
+                "station_id": str(uuid4()),
+                "occurred_at": datetime.now(UTC).isoformat(),
+            }
+        )

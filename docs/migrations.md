@@ -12,3 +12,4 @@ The station revision `station_ocpp_id` renames `identity` to `ocpp_identity` wit
 
 The session outbox revision upgrades `session_base_v2` in place without backfilling historical events. The activity service initializes its own independent projection history.
 
+The station outbox revision preserves existing observations without backfilling history; the activity station-events revision retains existing session entries and adds fields for gateway observations.

@@ -8,14 +8,26 @@ from pydantic import BaseModel, Field
 
 
 class Activity(BaseModel):
-    """A processed session event, ordered by recording time."""
+    """A processed session or station observation, ordered by recording time."""
 
     event_id: UUID
-    event_type: Literal["session.started", "session.completed"]
-    session_id: UUID
-    transaction_id: int
+    event_type: Literal[
+        "session.started",
+        "session.completed",
+        "station.connected",
+        "station.disconnected",
+        "connector.status_reported",
+    ]
+    source: Literal["session-service", "station-gateway"]
+    session_id: UUID | None
+    transaction_id: int | None
     station_id: UUID
-    connector_id: int
+    connector_id: int | None
     occurred_at: datetime
     recorded_at: datetime
     energy_wh: int | None = Field(description="Consumption in Wh for a completed session.")
+    status: str | None = Field(description="Connector status reported by the charger, if present.")
+    error_code: str | None = Field(description="Error code reported by the charger, if present.")
+    device_timestamp: datetime | None = Field(
+        description="Charger-supplied report time, if present."
+    )
