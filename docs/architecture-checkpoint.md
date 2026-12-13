@@ -1,5 +1,7 @@
 # EV Charging Platform — Architecture Checkpoint
 
+> **Historical planning snapshot:** This document records proposals and open questions from before implementation. It is retained for the original goals, rationale and roadmap; its implementation-status statements and decision register are not current. See [current architecture](architecture.md) and the [README](../README.md) for what exists today.
+
 **Version:** 0.7  
 **Date:** 9 December 2026  
 **Status:** Working draft; product scope, workflows and domain boundaries proposed for discussion. Product, architecture and implementation plan are proposed; integrated review completed and key decisions remain open.  

@@ -1,6 +1,6 @@
 # Database migrations
 
-The station, session and activity services each have an independent Alembic history under `migrations/`. Their fresh baselines create the current tables, constraints and indexes. On startup, each service applies pending revisions before becoming ready. A PostgreSQL transaction-level advisory lock serializes concurrent migration runners for that service. All three services use the same local database user; ownership is not enforced by database permissions.
+The station, session and activity services each have an independent Alembic history under `migrations/`. Their baseline and subsequent revisions create the current tables, constraints and indexes. On startup, each service applies pending revisions before becoming ready. A PostgreSQL transaction-level advisory lock serializes concurrent migration runners for that service. All three services use the same local database user; ownership is not enforced by database permissions.
 
 This baseline replaces the earlier migration history and does not upgrade an existing database from that history or from the original unversioned schema. Old version identifiers are intentionally different from the new baseline identifiers, so startup fails rather than silently treating an old database as current. The application does not delete the old data. If the data matters, keep the volume and plan a data-preserving upgrade separately.
 

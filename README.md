@@ -1,14 +1,16 @@
 # EV charging platform
 
-A Python charging-station management backend with a persisted charging-session slice. An operator registers a station and connectors, a simulated charger boots and reports connector status over OCPP 1.6 JSON, and the operator can query the last observations. PostgreSQL persists registration and observations. [Architecture checkpoint](docs/architecture-checkpoint.md) records the broader, still-proposed roadmap; [slice decisions](docs/first-slice.md) describe the implementation and its limitations.
+A Python backend for a small simulated charging-station fleet. An operator can register a station, connect a simulated charger, inspect its last-known status, complete a charging session and query both the authoritative session and a derived station activity history.
 
-For a guided tour of the code, the message sequence and how the pieces fit together, see [Understanding the first slice](docs/code-walkthrough.md).
+The gateway and station registry exchange OCPP 1.6 JSON with the simulator. A separate session service owns charging-session decisions; station and session events flow through RabbitMQ to an activity service. PostgreSQL stores the registry, session data, outboxes and activity projection. The local stack uses Docker Compose.
 
-## Run locally
+This is a portfolio project and local demo. It does not provide production authentication or encryption, independent physical-charger interoperability, a multi-replica gateway, cloud deployment, billing or automatic reconciliation of uncertain charger outcomes. Last-known observations do not guarantee current physical availability.
 
-Prerequisites: Docker and Docker Compose, with access to the Docker daemon and the ability to pull images and Python packages. The API binds to localhost port 8000. Demo credentials and unencrypted traffic are for local use only.
+## Run the demo
 
-This baseline requires a fresh database. If you have an existing database from an earlier version, see [database migrations](docs/migrations.md) before starting; it will not be upgraded automatically.
+Prerequisites: Docker and Docker Compose, access to the Docker daemon, and the ability to pull images and Python packages. The gateway binds to localhost port 8000; the activity API binds to localhost port 8002. Credentials and unencrypted traffic are for local use only.
+
+For a fresh checkout and database:
 
 ```sh
 docker compose up --build -d
@@ -17,53 +19,50 @@ curl -sS -X POST http://localhost:8000/stations \
   -d '{"ocpp_identity":"demo-1","connectors":[1]}'
 ```
 
-Save the returned `id`, then start the simulator in another terminal (it remains connected for 30 seconds by default):
+Save the returned station `id`. OCPP identities must be unique; choose a new identity or reuse an existing registration if repeating the demo. If you have a database from an earlier version, read [migrations](docs/migrations.md): the current baseline cannot upgrade all historical schemas.
 
-```sh
-docker compose run --rm app python -m app.simulator --ocpp-identity demo-1 --hold 30
-curl -sS http://localhost:8000/stations/REPLACE_WITH_ID
-```
-
-While connected the response contains `connection_state: connected`, `boot_at`, and a connector with `status: Available` and `received_at`. After disconnect the last status remains, and connection state becomes `disconnected`. Interactive API documentation is at http://localhost:8000/docs. Identity must be unique; repeat the demo with a new identity or use the existing ID.
-
-Station lookups return HTTP 422 for a malformed station UUID and 404 for a valid UUID that is not registered. The session service readiness endpoint (`GET /health/ready`) returns HTTP 503 when its database cannot be reached.
-
-Run the end-to-end test, including an application restart, against a real PostgreSQL container:
-
-```sh
-docker compose run --build --rm test
-```
-
-Run the same static checks and tests configured in GitHub Actions:
-
-```sh
-docker compose run --build --rm test sh -c 'ruff check app session_service activity_service common migrations tests && ruff format --check app session_service activity_service common migrations tests && mypy app session_service activity_service common migrations tests && pytest -q'
-```
-
-Ruff checks style and common errors; mypy checks the application and tests in strict mode. The OCPP dependency does not publish type information, so calls and decorators at that boundary cannot be checked fully; the narrow exceptions are marked in the code. Type annotations do not replace runtime validation: the API uses Pydantic models for request and response validation. The API schemas and field descriptions are also available at `/docs`.
-
-The test uses a separate temporary PostgreSQL database and broker, so it does not change demo data or messages. Stop the stack with `docker compose down`; the demo's named PostgreSQL and RabbitMQ volumes remain. `docker compose down -v` also deletes all locally stored demo data and broker messages.
-
-This increment does not implement production authentication, encryption, cloud deployment, multiple gateway replicas, or full OCPP conformance. A timestamped report is last known, not a guarantee of present physical availability.
-
-## Run a charging session
-
-With the stack running and `demo-1` registered as above, run the simulator with a session:
+Run a simulated charging session:
 
 ```sh
 docker compose run --rm app python -m app.simulator --ocpp-identity demo-1 --hold 0 --session
 ```
 
-It prints `Completed transaction: <id>`. Query that transaction through the operator API:
+The simulator connects, boots, reports connector status and prints `Completed transaction: <id>`. It starts at 10,000 Wh, reports 12,000 Wh and stops at 13,500 Wh. Substitute the station UUID and transaction ID into these queries:
 
 ```sh
+curl -sS http://localhost:8000/stations/REPLACE_WITH_STATION_ID
 curl -sS http://localhost:8000/sessions/REPLACE_WITH_TRANSACTION_ID
+curl -sS http://localhost:8000/stations/REPLACE_WITH_STATION_ID/sessions
+curl -sS http://localhost:8002/stations/REPLACE_WITH_STATION_ID/activity
 ```
 
-The session starts at 10,000 Wh, reports 12,000 Wh and stops at 13,500 Wh, so the result is 3,500 Wh. The session service owns session and meter tables and is called synchronously by the gateway; both services currently share one PostgreSQL server and demo credentials. See [session design](docs/session-slice.md) for the supported protocol, retry limitations and validation rules.
+The authoritative session reports `energy_wh: 3500`. The activity view asynchronously records connection observations, charger-reported connector status, and session start and completion. It may be incomplete until events are processed and is not an authoritative current-state query. When the simulator disconnects, the last reported connector status remains visible. Interactive API schemas are at `http://localhost:8000/docs` and `http://localhost:8002/docs`.
 
-You can also query the 100 most recent sessions for a station at `GET /stations/{station_id}/sessions`.
+## Verify and stop
 
-Station connection observations, charger-reported connector status, and session start and completion events are published asynchronously to a separate activity view. Query `curl -sS http://localhost:8002/stations/REPLACE_WITH_ID/activity` after running a session. Entries may be delayed; the authoritative session remains available through the session API. See [session activity](docs/session-activity.md) for delivery and recovery limits.
+Run the test suite against the separate test PostgreSQL database and RabbitMQ broker:
 
-Internal gateway-to-session writes retry once with a transactionally stored operation ID; this does not identify a charger retry after a lost OCPP response. See [session design](docs/session-slice.md) for the recovery boundary.
+```sh
+docker compose run --build --rm test
+```
+
+Run the complete checks configured in GitHub Actions:
+
+```sh
+docker compose run --build --rm test sh -c 'ruff check app session_service activity_service common migrations tests && ruff format --check app session_service activity_service common migrations tests && mypy app session_service activity_service common migrations tests && pytest -q'
+```
+
+`docker compose down` stops the stack and retains the named PostgreSQL and RabbitMQ volumes. `docker compose down -v` **also deletes** those volumes, including demo data and queued messages. See [local operations](docs/operations.md) and [migrations](docs/migrations.md) before cleanup or upgrades.
+
+## Documentation
+
+| If you want to… | Read |
+| --- | --- |
+| Understand product scope, components, ownership and message flows | [Current architecture](docs/architecture.md) |
+| Run, inspect and troubleshoot the local demo | [Local operations](docs/operations.md) |
+| Follow the code from HTTP and OCPP to persistence | [Code walkthrough](docs/code-walkthrough.md) |
+| Understand station identity, connection observations and protocol scope | [Station and protocol decisions](docs/first-slice.md) |
+| Understand session rules, retries and uncertain outcomes | [Session design](docs/session-slice.md) |
+| Understand event delivery, the activity view and its limits | [Station activity](docs/session-activity.md) |
+| Understand schema versions and compatibility | [Database migrations](docs/migrations.md) |
+| Review the original proposals and longer-term roadmap | [Historical architecture checkpoint](docs/architecture-checkpoint.md) |
