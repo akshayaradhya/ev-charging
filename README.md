@@ -2,7 +2,7 @@
 
 A Python backend for a small simulated charging-station fleet. An operator can register a station, connect a simulated charger, inspect its last-known status, complete a charging session and query both the authoritative session and a derived station activity history.
 
-The gateway and station registry exchange OCPP 1.6 JSON with the simulator. A separate session service owns charging-session decisions; station and session events flow through RabbitMQ to an activity service. PostgreSQL stores the registry, session data, outboxes and activity projection. The local stack uses Docker Compose.
+The gateway and station registry exchange OCPP 1.6 JSON with the simulator. A separate session service owns charging-session decisions; station and session events flow through RabbitMQ to an activity service. PostgreSQL stores the registry, session data, outboxes and activity projection. The local stack uses Docker Compose; a separate local kind deployment is documented for Kubernetes exploration.
 
 This is a portfolio project and local demo. It does not provide production authentication or encryption, independent physical-charger interoperability, a multi-replica gateway, cloud deployment, billing or automatic reconciliation of uncertain charger outcomes. Last-known observations do not guarantee current physical availability.
 
@@ -60,7 +60,7 @@ Run the test suite against the separate test PostgreSQL database and RabbitMQ br
 docker compose run --build --rm test
 ```
 
-Run the complete checks configured in GitHub Actions:
+Run the Compose-based checks configured in GitHub Actions (the separate Kubernetes smoke check is in the [local Kubernetes guide](docs/kubernetes-local.md)):
 
 ```sh
 docker compose run --build --rm test sh -c 'ruff check app session_service activity_service common migrations tests && ruff format --check app session_service activity_service common migrations tests && mypy app session_service activity_service common migrations tests && pytest -q'
@@ -74,6 +74,7 @@ docker compose run --build --rm test sh -c 'ruff check app session_service activ
 | --- | --- |
 | Understand product scope, components, ownership and message flows | [Current architecture](docs/architecture.md) |
 | Run, inspect and troubleshoot the local demo | [Local operations](docs/operations.md) |
+| Deploy and exercise the local Kubernetes demo | [Local Kubernetes](docs/kubernetes-local.md) |
 | Follow the code from HTTP and OCPP to persistence | [Code walkthrough](docs/code-walkthrough.md) |
 | Understand station identity, connection observations and protocol scope | [Station and protocol decisions](docs/first-slice.md) |
 | Understand session rules, retries and uncertain outcomes | [Session design](docs/session-slice.md) |

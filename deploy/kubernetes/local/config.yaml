@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: local-settings
+data:
+  DATABASE_URL: postgresql://charging:local-only@db:5432/charging
+  AMQP_URL: amqp://charging:local-only@rabbitmq:5672/%2F
+  SESSION_SERVICE_URL: http://session:8001
+  ACTIVITY_SERVICE_URL: http://activity:8002
