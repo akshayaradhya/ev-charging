@@ -1,6 +1,6 @@
 # Understanding the first slice
 
-The application is one Python process with two entry points: an operator HTTP API and an OCPP WebSocket endpoint. PostgreSQL stores the station registry and last-known observations. A separate simulator acts as a charger. The API and gateway currently live in the same process; a separate session service now owns charging transactions; see [session design](session-slice.md).
+The gateway application is one Python process with an operator HTTP API and an OCPP WebSocket endpoint. The session and activity services and their event publishers and consumer run as separate processes. PostgreSQL stores the station registry and last-known observations. A separate simulator acts as a charger. The API and gateway currently live in the same process; a separate session service now owns charging transactions; see [session design](session-slice.md).
 
 ```mermaid
 sequenceDiagram
