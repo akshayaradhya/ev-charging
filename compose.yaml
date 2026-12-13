@@ -1,4 +1,16 @@
 services:
+  rabbitmq:
+    image: rabbitmq:3.13-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: charging
+      RABBITMQ_DEFAULT_PASS: local-only
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
   db:
     image: postgres:16
     environment:
@@ -37,13 +49,48 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+  publisher:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://charging:local-only@db:5432/charging
+      AMQP_URL: amqp://charging:local-only@rabbitmq:5672/%2F
+    depends_on:
+      session:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: ["python", "-m", "session_service.publisher"]
+  activity:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://charging:local-only@db:5432/charging
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["uvicorn", "activity_service.main:app", "--host", "0.0.0.0", "--port", "8002"]
+    ports:
+      - "127.0.0.1:8002:8002"
+  activity-consumer:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://charging:local-only@db:5432/charging
+      AMQP_URL: amqp://charging:local-only@rabbitmq:5672/%2F
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: ["python", "-m", "activity_service.consumer"]
   test:
     build: .
     profiles: [test]
     environment:
       DATABASE_URL: postgresql://charging:local-only@db-test:5432/charging
+      AMQP_URL: amqp://charging:local-only@rabbitmq-test:5672/%2F
     depends_on:
       db-test:
+        condition: service_healthy
+      rabbitmq-test:
         condition: service_healthy
     command: ["pytest", "-q"]
   db-test:
@@ -60,5 +107,17 @@ services:
       retries: 30
     tmpfs:
       - /var/lib/postgresql/data
+  rabbitmq-test:
+    image: rabbitmq:3.13-alpine
+    profiles: [test]
+    environment:
+      RABBITMQ_DEFAULT_USER: charging
+      RABBITMQ_DEFAULT_PASS: local-only
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
 volumes:
   pgdata:
+  rabbitdata:

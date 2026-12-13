@@ -1,7 +1,5 @@
 """Verify fresh baselines and rejection of incompatible database histories."""
 
-import os
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID, uuid4
 
@@ -19,26 +17,6 @@ from sqlalchemy.exc import ProgrammingError
 from migrations.runner import MIGRATIONS_ROOT, Service, migrate
 
 
-@pytest.fixture
-def isolated_database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
-    """Use a disposable schema in the isolated test database."""
-    original_url: str = os.environ["DATABASE_URL"]
-    schema: str = f"migration_test_{uuid4().hex}"
-    with psycopg.connect(conninfo=original_url, autocommit=True) as conn:
-        conn.execute(query=sql.SQL(obj="CREATE SCHEMA {} ").format(sql.Identifier(schema)))
-    scoped_url: str = (
-        make_url(name_or_url=original_url)
-        .update_query_dict({"options": f"-csearch_path={schema}"})
-        .render_as_string(hide_password=False)
-    )
-    monkeypatch.setenv(name="DATABASE_URL", value=scoped_url)
-    try:
-        yield scoped_url
-    finally:
-        with psycopg.connect(conninfo=original_url, autocommit=True) as conn:
-            conn.execute(query=sql.SQL(obj="DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
-
-
 def test_baselines_apply_once_with_concurrent_startups(isolated_database: str) -> None:
     """Concurrent runners serialize and create both complete service schemas once."""
     migrate(service="station")
@@ -50,7 +28,7 @@ def test_baselines_apply_once_with_concurrent_startups(isolated_database: str) -
             "station_ocpp_id",
         )
         assert conn.execute(query="SELECT version_num FROM alembic_session_version").fetchone() == (
-            "session_base_v2",
+            "session_activity_outbox",
         )
         for relation in (
             "stations",
@@ -58,6 +36,7 @@ def test_baselines_apply_once_with_concurrent_startups(isolated_database: str) -
             "charging_sessions",
             "session_meter_readings",
             "session_operations",
+            "session_outbox",
             "session_history_by_station",
             "one_active_session_per_connector",
         ):
@@ -144,6 +123,47 @@ def test_station_identity_rename_preserves_existing_registration(isolated_databa
                     statement=text(text="SELECT COUNT(*) FROM connectors")
                 ).scalar_one()
                 == 1
+            )
+    finally:
+        engine.dispose()
+
+
+def test_session_outbox_upgrade_preserves_sessions(isolated_database: str) -> None:
+    """An existing session survives the upgrade to the activity outbox."""
+    engine: Engine = create_engine(
+        url=make_url(name_or_url=isolated_database).set(drivername="postgresql+psycopg")
+    )
+    config: Config = Config()
+    config.set_main_option(name="script_location", value=str(MIGRATIONS_ROOT / "session"))
+    session_id: UUID = uuid4()
+    try:
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            command.upgrade(config=config, revision="session_base_v2")
+            connection.execute(
+                statement=text(
+                    text="INSERT INTO charging_sessions "
+                    "(id, station_id, connector_id, state, started_at, meter_start_wh) "
+                    "VALUES (:id, :station, 1, 'active', now(), 10)"
+                ),
+                parameters={"id": session_id, "station": uuid4()},
+            )
+        migrate(service="session")
+        with engine.connect() as connection:
+            assert (
+                connection.execute(
+                    statement=text(
+                        text="SELECT meter_start_wh FROM charging_sessions WHERE id = :id"
+                    ),
+                    parameters={"id": session_id},
+                ).scalar_one()
+                == 10
+            )
+            assert (
+                connection.execute(
+                    statement=text(text="SELECT count(*) FROM session_outbox")
+                ).scalar_one()
+                == 0
             )
     finally:
         engine.dispose()

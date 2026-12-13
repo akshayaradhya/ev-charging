@@ -9,6 +9,7 @@ import psycopg
 from fastapi import HTTPException
 
 from common.db import connect
+from session_service.events import record_event
 from session_service.models import MeterUpdate, SessionView, StartSession, StopSession
 from session_service.operations import perform_once
 from session_service.repository import latest_reading, locked_session, session_view
@@ -28,7 +29,9 @@ def ready() -> dict[str, str]:
     return {"status": "ready"}
 
 
-def create_session(conn: psycopg.Connection[dict[str, Any]], data: StartSession) -> dict[str, Any]:
+def create_session(
+    conn: psycopg.Connection[dict[str, Any]], data: StartSession, operation_id: UUID | None
+) -> dict[str, Any]:
     """Insert a session using the caller's transaction and return its response snapshot."""
     row: dict[str, Any] | None = conn.execute(
         query="""INSERT INTO charging_sessions
@@ -38,7 +41,9 @@ def create_session(conn: psycopg.Connection[dict[str, Any]], data: StartSession)
     ).fetchone()
     if row is None:
         raise RuntimeError("insert did not return a session")
-    return session_view(conn=conn, row=row).model_dump(mode="json")
+    view: SessionView = session_view(conn=conn, row=row)
+    record_event(conn=conn, view=view, event_type="session.started", operation_id=operation_id)
+    return view.model_dump(mode="json")
 
 
 def start(
@@ -53,7 +58,7 @@ def start(
                 operation_id=operation_id,
                 operation="start",
                 request=data,
-                apply=partial(create_session, conn=conn, data=data),
+                apply=partial(create_session, conn=conn, data=data, operation_id=operation_id),
             )
             view: SessionView = SessionView.model_validate(obj=response)
         return view
@@ -133,7 +138,11 @@ def stop(
             ).fetchone()
             if updated is None:
                 raise RuntimeError("session disappeared during stop")
-            return session_view(conn=conn, row=updated).model_dump(mode="json")
+            view: SessionView = session_view(conn=conn, row=updated)
+            record_event(
+                conn=conn, view=view, event_type="session.completed", operation_id=operation_id
+            )
+            return view.model_dump(mode="json")
 
         response: dict[str, Any] = perform_once(
             conn=conn,
