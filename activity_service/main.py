@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
 
 from activity_service.api import router
+from common.logging import configure_logging
 from migrations.runner import migrate
 
 
@@ -18,6 +19,7 @@ def initialize() -> None:
 @asynccontextmanager
 async def activity_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Ensure activity storage is ready before accepting requests."""
+    configure_logging()
     await run_in_threadpool(func=initialize)
     yield
 

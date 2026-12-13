@@ -9,9 +9,10 @@ import pika
 
 from common.broker import QUEUE, connect_broker, declare_queue
 from common.db import connect
+from common.logging import configure_logging, log_event
 
 OutboxOwner = Literal["session", "station"]
-logger: logging.Logger = logging.getLogger(__name__)
+logger: logging.Logger = logging.getLogger("ev.outbox")
 
 
 def publish_one(channel: Any, owner: OutboxOwner) -> bool:
@@ -30,14 +31,34 @@ def publish_one(channel: Any, owner: OutboxOwner) -> bool:
         row: dict[str, Any] | None = conn.execute(query=select_query).fetchone()
         if row is None:
             return False
-        channel.basic_publish(
-            exchange="",
-            routing_key=QUEUE,
-            body=json.dumps(row["payload"]).encode(),
-            properties=pika.BasicProperties(
-                delivery_mode=2, content_type="application/json", message_id=str(row["event_id"])
-            ),
-            mandatory=True,
+        try:
+            channel.basic_publish(
+                exchange="",
+                routing_key=QUEUE,
+                body=json.dumps(row["payload"]).encode(),
+                properties=pika.BasicProperties(
+                    delivery_mode=2,
+                    content_type="application/json",
+                    message_id=str(row["event_id"]),
+                ),
+                mandatory=True,
+            )
+        except Exception as exc:
+            log_event(
+                logger,
+                logging.WARNING,
+                "outbox.publish_failed",
+                owner=owner,
+                event_id=str(row["event_id"]),
+                error_type=type(exc).__name__,
+            )
+            raise
+        log_event(
+            logger,
+            logging.INFO,
+            "outbox.broker_confirmed",
+            owner=owner,
+            event_id=str(row["event_id"]),
         )
         conn.execute(query=update_query, params=(row["event_id"],))
     return True
@@ -45,7 +66,7 @@ def publish_one(channel: Any, owner: OutboxOwner) -> bool:
 
 def run_publisher(owner: OutboxOwner) -> None:
     """Reconnect and retry one owner's pending events until stopped."""
-    logging.basicConfig(level=logging.INFO)
+    configure_logging()
     while True:
         try:
             connection: Any = connect_broker()
@@ -59,6 +80,12 @@ def run_publisher(owner: OutboxOwner) -> None:
             finally:
                 if connection.is_open:
                     connection.close()
-        except Exception:
-            logger.exception("%s outbox publisher failed; retrying", owner)
+        except Exception as exc:
+            log_event(
+                logger,
+                logging.WARNING,
+                "outbox.retrying",
+                owner=owner,
+                error_type=type(exc).__name__,
+            )
             time.sleep(2)

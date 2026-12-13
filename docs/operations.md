@@ -31,6 +31,18 @@ The session query is authoritative for accepted session state and readings. Stat
 
 To exercise an interruption, use `--session --disconnect-after-start` with a registered simulator identity, then inspect its station, recent sessions and activity using the queries above. The simulator closes the socket after an accepted start, without sending a stop; the resulting active session requires human investigation, and no final physical meter reading is inferred. The activity proxy may lag and returns 503 for a connection failure or 502 for an upstream error or invalid response. The station list uses UUID cursor pagination, not a point-in-time snapshot; observations can change during a read and concurrent registrations before a cursor may be missed. An empty activity list does not establish that a station exists.
 
+## Application logs
+
+Application-owned events are JSON lines on standard error, with UTC `timestamp`, `level`, `service` and `event` fields. Context is included only where available. For an interrupted session, run the README simulator with `--session --disconnect-after-start`, then inspect:
+
+```sh
+docker compose logs --no-log-prefix app session publisher station-publisher activity-consumer
+```
+
+Find `station.disconnected` by station UUID, and `session.request_succeeded` by transaction ID. Its `operation_id` also appears in the session service's `session.operation_succeeded` and the activity consumer's session event. The publisher's `outbox.broker_confirmed` and the consumer's `activity.persisted` share an `event_id`. A publisher confirmation precedes its database commit, so a confirmation can occur again; `activity.persisted` includes already-recorded deliveries and occurs before the acknowledgement is sent. Neither proves end-to-end delivery on its own. An `outcome_unknown` means the gateway exhausted its internal attempts and the session decision may still have committed.
+
+An operation ID identifies one gateway call and its internal retries, not a physical action or a charger retry after a reconnect. Event IDs identify individual outbox events across redeliveries. Application events do not include raw OCPP messages, request payloads, connection URLs, credentials or charger-supplied identities; exception messages and stack traces are omitted from these events. Verbose protocol, HTTP client and server access logging is suppressed at INFO, but third-party warnings and external infrastructure logs have their own formats and data policies. These logs are local diagnostic output, not a durable audit trail or a replacement for monitoring.
+
 ## Tests and cleanup
 
 Run `docker compose run --build --rm test` for tests or use the complete Ruff, formatting, mypy and pytest command in the [README](../README.md). The test profile uses a separate temporary PostgreSQL container and a separate broker; do not point the test service at demo data. The test suite exercises broker redelivery and consumer restart, but does not verify broker restart or loss of broker storage.
