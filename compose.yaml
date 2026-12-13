@@ -29,6 +29,7 @@ services:
     environment:
       DATABASE_URL: postgresql://charging:local-only@db:5432/charging
       SESSION_SERVICE_URL: http://session:8001
+      ACTIVITY_SERVICE_URL: http://activity:8002
     depends_on:
       db:
         condition: service_healthy

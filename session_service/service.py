@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from functools import partial
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import psycopg
@@ -166,12 +166,18 @@ def get_session(transaction_id: int) -> SessionView:
         return session_view(conn=conn, row=row)
 
 
-def list_sessions(station_id: UUID) -> list[SessionView]:
-    """Return the latest 100 sessions to help operators inspect uncertain starts."""
+def list_sessions(
+    station_id: UUID,
+    state: Literal["active", "completed"] | None = None,
+    before_transaction_id: int | None = None,
+) -> list[SessionView]:
+    """Return up to 100 station sessions, filtered and paged by transaction ID."""
     with connect() as conn:
         rows: list[dict[str, Any]] = conn.execute(
             query="SELECT * FROM charging_sessions WHERE station_id = %s "
+            "AND (%s::text IS NULL OR state = %s) "
+            "AND (%s::integer IS NULL OR transaction_id < %s) "
             "ORDER BY transaction_id DESC LIMIT 100",
-            params=(station_id,),
+            params=(station_id, state, state, before_transaction_id, before_transaction_id),
         ).fetchall()
         return [session_view(conn=conn, row=row) for row in rows]

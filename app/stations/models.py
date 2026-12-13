@@ -62,3 +62,36 @@ class StationObservation(BaseModel):
     connectors: list[ConnectorObservation] = Field(
         description="Registered connectors and their last reports."
     )
+
+
+class StationPage(BaseModel):
+    """A page of station observations ordered by platform UUID."""
+
+    stations: list[StationObservation] = Field(description="Stations in the current page.")
+    next_after: UUID | None = Field(
+        description="Pass as after_id for the next page, or null when no more stations exist."
+    )
+
+
+class ActivityObservation(BaseModel):
+    """A processed activity event; it may lag the authoritative source."""
+
+    event_id: UUID = Field(description="Stable event identifier.")
+    event_type: Literal[
+        "session.started",
+        "session.completed",
+        "station.connected",
+        "station.disconnected",
+        "connector.status_reported",
+    ] = Field(description="Type of observed event.")
+    source: Literal["session-service", "station-gateway"] = Field(description="Event owner.")
+    session_id: UUID | None = Field(description="Session identifier for session events.")
+    transaction_id: int | None = Field(description="OCPP transaction ID for session events.")
+    station_id: UUID = Field(description="Platform station identifier.")
+    connector_id: int | None = Field(description="Connector number when applicable.")
+    occurred_at: datetime = Field(description="Time the source recorded the event.")
+    recorded_at: datetime = Field(description="Time the activity service recorded the event.")
+    energy_wh: int | None = Field(description="Consumption in Wh for a completed session.")
+    status: str | None = Field(description="Charger-reported connector status, when applicable.")
+    error_code: str | None = Field(description="Charger-reported error code, when applicable.")
+    device_timestamp: datetime | None = Field(description="Charger-supplied time, if provided.")

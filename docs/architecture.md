@@ -6,14 +6,15 @@ This document describes the implemented local system. The [architecture checkpoi
 
 The intended product helps an operator manage charging stations and inspect charging activity. Today an operator can register a station and connectors, observe the last-known connection and charger reports, and inspect a completed or active charging session and a station activity history. A Python simulator stands in for a physical charger.
 
-The product does not yet offer a fleet listing, a workflow to resolve uncertain sessions, a UI, real charger authorization, billing, a verified cloud capability, or an independent interoperability test. The current deployment is a local demo, not a production charging system. Proposed work and open questions remain in the [checkpoint](architecture-checkpoint.md).
+The architecture offers a paginated station listing and an interruption investigation example, but does not yet offer a workflow to resolve uncertain sessions, a UI, real charger authorization, billing, a verified cloud capability, or an independent interoperability test. The current deployment is a local demo, not a production charging system. Proposed work and open questions remain in the [checkpoint](architecture-checkpoint.md).
 
 ## System context and responsibilities
 
 ```mermaid
 flowchart LR
     Operator[Operator] -->|HTTP :8000| Gateway[Operator API and OCPP gateway]
-    Operator -->|HTTP :8002| ActivityAPI[Activity API]
+    Gateway -->|HTTP activity query| ActivityAPI[Activity API]
+    Operator -->|HTTP :8002 optional| ActivityAPI
     Simulator[Charger simulator] -->|OCPP 1.6 JSON over WebSocket| Gateway
     Gateway -->|HTTP decisions and queries| Session[Session service]
     Gateway -->|station observations and outbox| DB[(PostgreSQL)]

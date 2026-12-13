@@ -10,8 +10,15 @@ from ocpp.v16.enums import ChargePointErrorCode, ChargePointStatus
 from websockets.typing import Subprotocol
 
 
-async def run(url: str, ocpp_identity: str, connector: int, hold: float, session: bool) -> None:
-    """Connect, report availability, and optionally run one demo transaction."""
+async def run(
+    url: str,
+    ocpp_identity: str,
+    connector: int,
+    hold: float,
+    session: bool,
+    disconnect_after_start: bool = False,
+) -> None:
+    """Run a demo transaction or disconnect after its accepted start."""
     async with websockets.connect(
         uri=f"{url.rstrip('/')}/{ocpp_identity}", subprotocols=[Subprotocol("ocpp1.6")]
     ) as socket:
@@ -57,6 +64,9 @@ async def run(url: str, ocpp_identity: str, connector: int, hold: float, session
                 ):
                     raise RuntimeError("transaction start was not accepted")
                 transaction_id: int = start.transaction_id
+                if disconnect_after_start:
+                    print(f"Started transaction: {transaction_id}; disconnecting", flush=True)
+                    return
                 await charger.call(
                     payload=call.MeterValues(
                         connector_id=connector,
@@ -99,7 +109,14 @@ def main() -> None:
     parser.add_argument("--connector", type=int, default=1)
     parser.add_argument("--hold", type=float, default=30)
     parser.add_argument("--session", action="store_true", help="Run a 3,500 Wh charging session.")
+    parser.add_argument(
+        "--disconnect-after-start",
+        action="store_true",
+        help="With --session, disconnect after an accepted start without stopping it.",
+    )
     args: argparse.Namespace = parser.parse_args()
+    if args.disconnect_after_start and not args.session:
+        parser.error("--disconnect-after-start requires --session")
     asyncio.run(
         main=run(
             url=args.url,
@@ -107,6 +124,7 @@ def main() -> None:
             connector=args.connector,
             hold=args.hold,
             session=args.session,
+            disconnect_after_start=args.disconnect_after_start,
         )
     )
 
