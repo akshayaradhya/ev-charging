@@ -34,6 +34,8 @@ sequenceDiagram
 
 For charging sessions, `app/sessions/client.py` sends gateway operations to the session service and `app/sessions/api.py` proxies operator queries. `session_service/main.py` assembles the application, `session_service/api.py` defines its routes, and `session_service/service.py` makes the transaction decisions. `session_service/repository.py` contains shared session queries, `session_service/models.py` defines request and response contracts, and `session_service/operations.py` handles idempotent writes. The packages group code around existing responsibilities; a separate domain layer can be introduced when there are domain rules that benefit from it.
 
+The activity service follows a similar structure: `activity_service/main.py` initializes the application, `api.py` defines the read endpoint, `models.py` defines its response, and `repository.py` owns the projection queries and writes. `consumer.py` validates broker events and acknowledges them only after the repository commits. `session_service/publisher.py` publishes the session-owned outbox; see [session activity](session-activity.md) for delivery limits.
+
 ## Reading the state
 
 `ocpp_identity` is the charger-supplied OCPP identity; `id` is the platform UUID. A station may have multiple positive connector numbers. Connection state records the last transport observation, while connector status is the last report from the charger. `device_timestamp` comes from the charger when provided; `received_at` is set by the platform. Neither proves the charger is currently available, especially after disconnect or a crash.

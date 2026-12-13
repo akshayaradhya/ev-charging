@@ -10,9 +10,9 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.engine.url import URL, make_url
 
-Service = Literal["station", "session"]
+Service = Literal["station", "session", "activity"]
 MIGRATIONS_ROOT: Path = Path(__file__).parent
-LOCK_IDS: dict[Service, int] = {"station": 1730001, "session": 1730002}
+LOCK_IDS: dict[Service, int] = {"station": 1730001, "session": 1730002, "activity": 1730003}
 
 
 def migrate(service: Service) -> None:

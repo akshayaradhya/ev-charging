@@ -13,6 +13,7 @@ Apply these conventions to new and changed code. Read `pyproject.toml` and the r
 
 ## Domain and architecture
 
+- Keep service layouts consistent where responsibilities overlap: separate application setup, HTTP routes, models and persistence. Introduce additional layers only when they have a clear responsibility.
 - Preserve the distinction between device reports, connection observations and authoritative session state. Verify OCPP types, values and response semantics against the installed schema or an authoritative specification when changing protocol behavior. Document the supported subset; do not claim conformance or interoperability without evidence.
 - When changes affect persistence, service ownership, concurrency, timeouts, retries or uncertain outcomes, document the resulting behavior and limitations. Return successful state-changing responses only after the appropriate decision is committed. Do not claim unverified reliability, security or deployment guarantees.
 - See [the code walkthrough](docs/code-walkthrough.md), [first-slice decisions](docs/first-slice.md) and [session design](docs/session-slice.md) for the current implementation and its limitations. The [architecture checkpoint](docs/architecture-checkpoint.md) records the broader proposed roadmap.

@@ -37,12 +37,12 @@ docker compose run --build --rm test
 Run the same static checks and tests configured in GitHub Actions:
 
 ```sh
-docker compose run --build --rm test sh -c 'ruff check app session_service common migrations tests && ruff format --check app session_service common migrations tests && mypy app session_service common migrations tests && pytest -q'
+docker compose run --build --rm test sh -c 'ruff check app session_service activity_service common migrations tests && ruff format --check app session_service activity_service common migrations tests && mypy app session_service activity_service common migrations tests && pytest -q'
 ```
 
 Ruff checks style and common errors; mypy checks the application and tests in strict mode. The OCPP dependency does not publish type information, so calls and decorators at that boundary cannot be checked fully; the narrow exceptions are marked in the code. Type annotations do not replace runtime validation: the API uses Pydantic models for request and response validation. The API schemas and field descriptions are also available at `/docs`.
 
-The test uses a separate temporary PostgreSQL database, so it does not change demo registrations or connection observations. Stop the stack with `docker compose down`; the demo's named PostgreSQL volume remains. `docker compose down -v` also deletes all locally stored demo registrations and observations.
+The test uses a separate temporary PostgreSQL database and broker, so it does not change demo data or messages. Stop the stack with `docker compose down`; the demo's named PostgreSQL and RabbitMQ volumes remain. `docker compose down -v` also deletes all locally stored demo data and broker messages.
 
 This increment does not implement production authentication, encryption, cloud deployment, multiple gateway replicas, or full OCPP conformance. A timestamped report is last known, not a guarantee of present physical availability.
 
@@ -63,5 +63,7 @@ curl -sS http://localhost:8000/sessions/REPLACE_WITH_TRANSACTION_ID
 The session starts at 10,000 Wh, reports 12,000 Wh and stops at 13,500 Wh, so the result is 3,500 Wh. The session service owns session and meter tables and is called synchronously by the gateway; both services currently share one PostgreSQL server and demo credentials. See [session design](docs/session-slice.md) for the supported protocol, retry limitations and validation rules.
 
 You can also query the 100 most recent sessions for a station at `GET /stations/{station_id}/sessions`.
+
+Session start and completion events are published asynchronously to a separate activity view. Query `curl -sS http://localhost:8002/stations/REPLACE_WITH_ID/activity` after running a session. Entries may be delayed; the authoritative session remains available through the session API. See [session activity](docs/session-activity.md) for delivery and recovery limits.
 
 Internal gateway-to-session writes retry once with a transactionally stored operation ID; this does not identify a charger retry after a lost OCPP response. See [session design](docs/session-slice.md) for the recovery boundary.
