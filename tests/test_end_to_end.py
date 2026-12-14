@@ -7,6 +7,8 @@ import socket
 import subprocess
 import sys
 import time
+from datetime import datetime
+from http import HTTPStatus
 from typing import Any
 from uuid import uuid4
 
@@ -15,9 +17,12 @@ import pytest
 import websockets
 from ocpp.v16 import ChargePoint, call
 from psycopg.types.json import Jsonb
+from websockets.datastructures import Headers
 from websockets.exceptions import InvalidStatusCode
+from websockets.legacy.server import HTTPResponse, WebSocketServerProtocol
 from websockets.typing import Subprotocol
 
+from app.simulator import reconnect
 from common.db import connect
 
 
@@ -203,6 +208,137 @@ def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
+
+
+def test_reconnect_retries_only_rejected_handshakes() -> None:
+    """A delayed release is retried, with a bound and no retry for other errors."""
+
+    async def exercise() -> None:
+        """Use a real WebSocket server to reject selected handshake attempts."""
+        count: int = 0
+        rejected_status: HTTPStatus = HTTPStatus.FORBIDDEN
+        reject_until: int = 2
+
+        async def process_request(path: str, headers: Headers) -> HTTPResponse | None:
+            """Reject attempts until the simulated previous connection is released."""
+            nonlocal count
+            count += 1
+            if count <= reject_until:
+                return rejected_status, [], b"not ready"
+            return None
+
+        async def handler(socket: WebSocketServerProtocol) -> None:
+            """Keep the accepted socket open until the client closes it."""
+            await socket.wait_closed()
+
+        port: int = free_port()
+        async with websockets.serve(
+            ws_handler=handler, host="127.0.0.1", port=port, process_request=process_request
+        ):
+            async with reconnect(
+                url=f"ws://127.0.0.1:{port}", ocpp_identity="demo", attempts=3, delay=0.01
+            ):
+                assert count == 3
+            count = 0
+            reject_until = 10
+            with pytest.raises(InvalidStatusCode) as error:
+                async with reconnect(
+                    url=f"ws://127.0.0.1:{port}", ocpp_identity="demo", attempts=2, delay=0.01
+                ):
+                    pytest.fail("a rejected connection was accepted")
+            assert error.value.status_code == 403
+            assert count == 2
+            count = 0
+            rejected_status = HTTPStatus.INTERNAL_SERVER_ERROR
+            with pytest.raises(InvalidStatusCode) as error:
+                async with reconnect(
+                    url=f"ws://127.0.0.1:{port}", ocpp_identity="demo", attempts=3, delay=0.01
+                ):
+                    pytest.fail("a failed connection was accepted")
+            assert error.value.status_code == 500
+            assert count == 1
+
+    asyncio.run(main=exercise())
+
+
+def test_offline_reading_and_stop_are_reported_after_reconnect(isolated_database: str) -> None:
+    """A known transaction stays active offline and completes after delayed reports."""
+    gateway_port: int = free_port()
+    session_port: int = free_port()
+    gateway_url: str = f"http://127.0.0.1:{gateway_port}"
+    session_url: str = f"http://127.0.0.1:{session_port}"
+    service: subprocess.Popen[bytes] = start_server(
+        port=session_port, module="session_service.main:app"
+    )
+    gateway: subprocess.Popen[bytes] | None = None
+    simulator: subprocess.Popen[str] | None = None
+    try:
+        gateway = start_server(port=gateway_port, session_url=session_url)
+        identity: str = f"offline-{uuid4().hex}"
+        registration: httpx.Response = httpx.post(
+            url=f"{gateway_url}/stations", json={"ocpp_identity": identity, "connectors": [1]}
+        )
+        assert registration.status_code == 201, registration.text
+        station_id: str = registration.json()["id"]
+        simulator = subprocess.Popen(
+            args=[
+                sys.executable,
+                "-m",
+                "app.simulator",
+                "--url",
+                f"ws://127.0.0.1:{gateway_port}/ocpp",
+                "--ocpp-identity",
+                identity,
+                "--session",
+                "--reconnect-after-offline",
+                "--offline-seconds",
+                "8",
+                "--hold",
+                "0",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        deadline: float = time.monotonic() + 15
+        transaction_id: int | None = None
+        while time.monotonic() < deadline:
+            assert simulator.poll() is None, "simulator exited before offline state was observed"
+            station: dict[str, Any] = httpx.get(url=f"{gateway_url}/stations/{station_id}").json()
+            sessions: list[dict[str, Any]] = httpx.get(
+                url=f"{gateway_url}/stations/{station_id}/sessions", params={"state": "active"}
+            ).json()
+            if station["connection_state"] == "disconnected" and sessions:
+                transaction_id = sessions[0]["transaction_id"]
+                assert sessions[0]["state"] == "active"
+                assert sessions[0]["readings"] == []
+                break
+            time.sleep(0.1)
+        assert transaction_id is not None, "did not observe the active offline session"
+        stdout: str
+        stderr: str
+        stdout, stderr = simulator.communicate(timeout=20)
+        assert simulator.returncode == 0, stderr
+        assert f"Offline transaction: {transaction_id}; readings buffered" in stdout
+        assert f"Completed transaction: {transaction_id}" in stdout
+        completed: dict[str, Any] = httpx.get(url=f"{gateway_url}/sessions/{transaction_id}").json()
+        assert completed["state"] == "completed"
+        assert completed["energy_wh"] == 3500
+        assert [reading["energy_wh"] for reading in completed["readings"]] == [12000]
+        start: datetime = datetime.fromisoformat(completed["started_at"])
+        observed: datetime = datetime.fromisoformat(completed["readings"][0]["observed_at"])
+        stop: datetime = datetime.fromisoformat(completed["stopped_at"])
+        received: datetime = datetime.fromisoformat(completed["readings"][0]["received_at"])
+        assert (observed - start).total_seconds() >= 3
+        assert (stop - observed).total_seconds() >= 3
+        assert observed < received
+    finally:
+        if simulator is not None and simulator.poll() is None:
+            simulator.kill()
+            simulator.communicate(timeout=10)
+        if gateway is not None:
+            stop_server(process=gateway)
+        stop_server(process=service)
 
 
 def test_session_across_gateway_and_service_restart() -> None:

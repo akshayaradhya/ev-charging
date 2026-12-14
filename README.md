@@ -50,6 +50,14 @@ docker compose run --rm app python -m app.simulator --ocpp-identity REPLACE_WITH
 
 The simulator prints the accepted transaction ID and closes its connection without sending a stop. Use `GET /stations` to discover the station, then use the station, session-history and activity queries above. Once the disconnect and asynchronous events have been processed, the station is `disconnected`, its session remains `active`, and the activity includes the start and disconnect. The last charger-reported connector status may still be `Available`; it is not a live availability guarantee. This controlled disconnect does not establish what happened to a physical charger or resolve an uncertain session.
 
+To demonstrate a different case, where the charger received its transaction ID before going offline and later reports a reading and stop, register a new identity and run:
+
+```sh
+docker compose run --rm app python -m app.simulator --ocpp-identity REPLACE_WITH_IDENTITY --session --reconnect-after-offline --hold 0
+```
+
+The simulator prints the transaction ID while disconnected, records a reading halfway through a two-second outage and stops at its end, then reconnects and sends both reports. Query the session during the pause to see it remain active, and again after completion to see the 3,500 Wh result. `--offline-seconds` changes the outage duration. The buffer exists only in the simulator's memory, and failed message delivery or a lost response is not automatically retried; see [session design](docs/session-slice.md) for the limits.
+
 `GET /stations` returns up to 50 stations by default (maximum 100), ordered by platform UUID. When `next_after` is not null, pass it as `after_id` to get the next page. The listing is not a snapshot, including across pages; observations can change while it is read, and concurrent registrations with UUIDs before the cursor may be missed. Activity and session history are separately queried, and activity can lag. Session history returns up to 100 entries ordered by descending transaction ID; filter with `state=active` or `state=completed`. To continue, pass the last returned transaction ID as `before_transaction_id`; an empty page ends the walk. Activity is limited to 100 recent entries without pagination. An empty activity list does not establish that a station exists; use the station lookup for that. The activity route returns HTTP 503 if the activity service cannot be reached and 502 if it fails or returns invalid data.
 
 ## Verify and stop
