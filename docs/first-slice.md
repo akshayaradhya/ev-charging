@@ -16,4 +16,4 @@ Station and connector registration commits in one PostgreSQL transaction. The ap
 
 Connection state is the last socket observation or startup reconciliation recorded by this process. A clean disconnect records `disconnected`; at restart previously connected stations become `unknown` because the new process cannot establish the old socket's state. An abrupt crash may leave `connected` stored until restart. A disconnected or unknown station can retain its last reported connector status. No freshness threshold, heartbeat-based expiry or offline detection beyond socket closure is promised.
 
-The duplicate connection guard is in memory and is safe only for one gateway process and event loop. Do not run multiple gateway workers or replicas. A disconnected device does not, by itself, cause its session to complete.
+The duplicate connection guard is in memory and is safe only for one gateway process and event loop. Do not run multiple gateway processes or replicas. A disconnected device does not, by itself, cause its session to complete.

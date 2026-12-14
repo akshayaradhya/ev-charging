@@ -149,23 +149,23 @@ def test_consumer_process_restart_processes_queued_event(isolated_database: str)
             )
         )
         assert publish_one(channel=channel)
-        worker: subprocess.Popen[bytes] = launch()
+        consumer: subprocess.Popen[bytes] = launch()
         try:
-            wait_for_count(expected=1, process=worker)
+            wait_for_count(expected=1, process=consumer)
         finally:
-            worker.terminate()
-            worker.wait(timeout=10)
+            consumer.terminate()
+            consumer.wait(timeout=10)
         stop(
             transaction_id=session.transaction_id,
             data=StopSession(station_id=station_id, stopped_at=started_at, meter_stop_wh=150),
         )
         assert publish_one(channel=channel)
-        worker = launch()
+        consumer = launch()
         try:
-            wait_for_count(expected=2, process=worker)
+            wait_for_count(expected=2, process=consumer)
         finally:
-            worker.terminate()
-            worker.wait(timeout=10)
+            consumer.terminate()
+            consumer.wait(timeout=10)
         assert {item.event_type for item in activity(station_id=station_id)} == {
             "session.started",
             "session.completed",
@@ -198,7 +198,7 @@ def test_station_observations_and_session_timeline(isolated_database: str) -> No
         port=session_port, module="session_service.main:app"
     )
     gateway: subprocess.Popen[bytes] | None = None
-    workers: list[subprocess.Popen[bytes]] = []
+    processes: list[subprocess.Popen[bytes]] = []
     try:
         gateway = start_server(port=port, session_url=f"http://127.0.0.1:{session_port}")
         for module in (
@@ -206,7 +206,7 @@ def test_station_observations_and_session_timeline(isolated_database: str) -> No
             "app.stations.publisher",
             "activity_service.consumer",
         ):
-            workers.append(
+            processes.append(
                 subprocess.Popen(
                     args=[sys.executable, "-m", module],
                     stdout=subprocess.DEVNULL,
@@ -242,7 +242,7 @@ def test_station_observations_and_session_timeline(isolated_database: str) -> No
         deadline: float = time.monotonic() + 20
         with TestClient(app=app) as client:
             while time.monotonic() < deadline:
-                assert all(worker.poll() is None for worker in workers)
+                assert all(process.poll() is None for process in processes)
                 response = client.get(url=f"/stations/{station_id}/activity")
                 assert response.status_code == 200
                 entries: list[dict[str, Any]] = response.json()
@@ -268,10 +268,10 @@ def test_station_observations_and_session_timeline(isolated_database: str) -> No
             == 3500
         )
     finally:
-        for worker in workers:
-            worker.terminate()
-        for worker in workers:
-            worker.wait(timeout=10)
+        for process in processes:
+            process.terminate()
+        for process in processes:
+            process.wait(timeout=10)
         if gateway is not None:
             stop_server(process=gateway)
         stop_server(process=service)

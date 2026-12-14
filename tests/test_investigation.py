@@ -42,7 +42,7 @@ def test_operator_investigates_disconnect(
     )
     activity_service: subprocess.Popen[bytes] | None = None
     gateway: subprocess.Popen[bytes] | None = None
-    workers: list[subprocess.Popen[bytes]] = []
+    processes: list[subprocess.Popen[bytes]] = []
     try:
         activity_service = start_server(port=activity_port, module="activity_service.main:app")
         gateway = start_server(port=gateway_port, session_url=f"http://127.0.0.1:{session_port}")
@@ -54,7 +54,7 @@ def test_operator_investigates_disconnect(
             "app.stations.publisher",
             "activity_service.consumer",
         ):
-            workers.append(
+            processes.append(
                 subprocess.Popen(
                     args=[sys.executable, "-m", module],
                     stdout=subprocess.DEVNULL,
@@ -111,7 +111,7 @@ def test_operator_investigates_disconnect(
         seen: set[str] = set()
         state: dict[str, Any] = {}
         while time.monotonic() < deadline:
-            assert all(worker.poll() is None for worker in workers)
+            assert all(process.poll() is None for process in processes)
             state = httpx.get(url=f"{base}/stations/{station_id}").json()
             response = httpx.get(url=f"{base}/stations/{station_id}/activity")
             assert response.status_code == 200, response.text
@@ -188,10 +188,10 @@ def test_operator_investigates_disconnect(
         assert observed["connection_state"] == "disconnected"
         assert observed["connectors"][0]["status"] == "Available"
     finally:
-        for worker in workers:
-            worker.terminate()
-        for worker in workers:
-            worker.wait(timeout=10)
+        for process in processes:
+            process.terminate()
+        for process in processes:
+            process.wait(timeout=10)
         if gateway is not None:
             stop_server(process=gateway)
         if activity_service is not None:

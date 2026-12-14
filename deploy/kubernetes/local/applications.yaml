@@ -45,7 +45,7 @@ spec:
         - containerPort: 8000
         readinessProbe:
           httpGet:
-            path: /openapi.json
+            path: /health/ready
             port: 8000
           periodSeconds: 5
           timeoutSeconds: 3
@@ -148,7 +148,7 @@ spec:
         - containerPort: 8002
         readinessProbe:
           httpGet:
-            path: /openapi.json
+            path: /health/ready
             port: 8002
           periodSeconds: 5
           timeoutSeconds: 3
