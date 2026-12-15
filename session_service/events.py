@@ -28,6 +28,7 @@ def record_event(
         occurred_at=datetime.now(UTC),
         operation_id=operation_id,
         energy_wh=view.energy_wh,
+        authorization_status=view.authorization_status,
     )
     conn.execute(
         query="INSERT INTO session_outbox (event_id, payload) VALUES (%s, %s)",

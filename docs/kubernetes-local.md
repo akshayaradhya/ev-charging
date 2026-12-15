@@ -31,11 +31,16 @@ kubectl -n ev-charging-local get pods,pvc
 
 Some application processes can initially fail while PostgreSQL or its migrations start. Kubernetes restarts them; publishers retry their dependencies. The HTTP processes run their existing service-owned migrations at startup; the activity consumer also runs the activity migrations. Advisory locks serialize migrations for each service. There is no separate migration Job or production migration rollout. If a pod remains in `CrashLoopBackOff`, inspect its logs and events instead of assuming it will recover.
 
-The broker uses a stable pod hostname matching its RabbitMQ node name, and has a 512 MiB memory limit with reduced Erlang schedulers for the local cluster. The selected limits are demo settings, not capacity recommendations. When rebuilding the same `:local` image tag, load it into kind again and explicitly restart the application workloads; applying unchanged manifests alone does not replace running containers. Restarting the gateway interrupts connected chargers.
+The broker uses a stable pod hostname matching its RabbitMQ node name, and has a 512 MiB memory limit with reduced Erlang schedulers for the local cluster. The selected limits are demo settings, not capacity recommendations. When rebuilding the same `:local` image tag, load it into kind again and explicitly restart the application workloads; applying unchanged manifests alone does not replace running containers. Stop the gateway first, wait for the upgraded activity consumer, then update the session service and restart the gateway. This interrupts connected chargers and prevents new starts while the gateway and session service use different versions. Do not send requests directly to the session service during the upgrade.
 
 ```sh
-kubectl -n ev-charging-local rollout restart deployment/session deployment/activity deployment/publisher deployment/station-publisher deployment/activity-consumer
-kubectl -n ev-charging-local rollout restart statefulset/app
+kubectl -n ev-charging-local scale statefulset/app --replicas=0 --timeout=180s
+kubectl -n ev-charging-local rollout restart deployment/activity-consumer
+kubectl -n ev-charging-local rollout status deployment/activity-consumer --timeout=180s
+kubectl -n ev-charging-local rollout restart deployment/session deployment/activity deployment/publisher deployment/station-publisher
+kubectl -n ev-charging-local rollout status deployment/session --timeout=180s
+kubectl -n ev-charging-local scale statefulset/app --replicas=1
+kubectl -n ev-charging-local rollout status statefulset/app --timeout=180s
 ```
 
 In a separate terminal, make sure `kubectl` is available and points to the same cluster. Environment variables set in the first terminal, including changes to `PATH` and `KUBECONFIG`, are not automatically copied to a new terminal. If you added a directory containing `kubectl` to `PATH`, export that same directory again; if you chose a separate kubeconfig, export its path again. For example, **only if** you installed `kubectl` in `/tmp/ev-k8s-tools` and created the cluster with `/tmp/ev-charging-demo-kubeconfig`:
@@ -59,12 +64,15 @@ Return to the first terminal for the commands below. If port 8000 is occupied, u
 
 ## Run and inspect the workflows
 
-Register a new OCPP identity and save the returned station UUID. Identities are unique, so choose a new one on each run or reuse the registration.
+Register a new OCPP identity and save the returned station UUID. Identities are unique, so choose a new one on each run or reuse the registration. The tag command below creates `DEMO` on a fresh database; if it already exists, query `GET /charging-tags?id_tag=DEMO` and use its current `version` as `expected_version` when changing it.
 
 ```sh
 curl -sS -X POST http://127.0.0.1:8000/stations \
   -H 'Content-Type: application/json' \
   -d '{"ocpp_identity":"k8s-demo-1","connectors":[1]}'
+curl -sS -X PUT http://127.0.0.1:8000/charging-tags \
+  -H 'Content-Type: application/json' \
+  -d '{"id_tag":"DEMO","active":true,"expected_version":0}'
 kubectl -n ev-charging-local exec statefulset/app -- \
   python -m app.simulator --url ws://app:8000/ocpp --ocpp-identity k8s-demo-1 --hold 0 --session
 ```

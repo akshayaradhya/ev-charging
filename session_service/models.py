@@ -14,6 +14,7 @@ class StartSession(BaseModel):
     connector_id: int = Field(gt=0, le=2_147_483_647)
     started_at: datetime
     meter_start_wh: int = Field(ge=0, le=2_147_483_647)
+    id_tag: str = Field(min_length=1, max_length=20, description="Simulated charging credential.")
 
     @field_validator("started_at")
     @classmethod
@@ -22,6 +23,22 @@ class StartSession(BaseModel):
         if value.utcoffset() is None:
             raise ValueError("timestamp must include a timezone")
         return value
+
+
+class ChargingTag(BaseModel):
+    """Local charging permission for an OCPP identifier."""
+
+    id_tag: str = Field(min_length=1, max_length=20, description="Simulated charging identifier.")
+    active: bool = Field(description="Whether this identifier may start new sessions.")
+    expected_version: int = Field(ge=0, description="Last observed version, or zero to create.")
+
+
+class ChargingTagView(BaseModel):
+    """Current local permission and its revision."""
+
+    id_tag: str
+    active: bool
+    version: int
 
 
 class MeterReading(BaseModel):
@@ -79,6 +96,7 @@ class SessionView(BaseModel):
     station_id: UUID
     connector_id: int
     state: Literal["active", "completed"]
+    authorization_status: Literal["accepted", "invalid", "not_checked"] = "not_checked"
     started_at: datetime
     meter_start_wh: int
     stopped_at: datetime | None

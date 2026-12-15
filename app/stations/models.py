@@ -92,6 +92,9 @@ class ActivityObservation(BaseModel):
     occurred_at: datetime = Field(description="Time the source recorded the event.")
     recorded_at: datetime = Field(description="Time the activity service recorded the event.")
     energy_wh: int | None = Field(description="Consumption in Wh for a completed session.")
+    authorization_status: Literal["accepted", "invalid", "not_checked"] | None = Field(
+        default=None, description="Tag decision at session start, if available."
+    )
     status: str | None = Field(description="Charger-reported connector status, when applicable.")
     error_code: str | None = Field(description="Charger-reported error code, when applicable.")
     device_timestamp: datetime | None = Field(description="Charger-supplied time, if provided.")

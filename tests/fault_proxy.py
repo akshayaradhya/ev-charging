@@ -20,6 +20,7 @@ async def forward(path: str, request: Request) -> Response:
         result: httpx.Response = await client.request(
             method=request.method,
             url=f"/{path}",
+            params=request.query_params,
             content=await request.body(),
             headers={
                 "content-type": request.headers.get("content-type", "application/json"),

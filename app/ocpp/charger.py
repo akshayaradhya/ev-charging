@@ -6,12 +6,12 @@ from uuid import UUID
 
 from fastapi import WebSocket
 from fastapi.concurrency import run_in_threadpool
-from ocpp.exceptions import PropertyConstraintViolationError, SecurityError
+from ocpp.exceptions import InternalError, PropertyConstraintViolationError, SecurityError
 from ocpp.routing import on
 from ocpp.v16 import ChargePoint, call_result
 from ocpp.v16.enums import Action
 
-from app.sessions.client import session_request
+from app.sessions.client import authorize_tag, session_request
 from app.stations.repository import record_boot, record_status, resolve_station
 
 
@@ -94,11 +94,18 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
             )
         return station_id
 
+    @on(action=Action.authorize)  # type: ignore[misc]  # OCPP is untyped.
+    async def authorize(self, id_tag: str, **kwargs: Any) -> Any:
+        """Return the current tag decision to a connected, booted charger."""
+        await self.resolve_station_id()
+        active: bool = await authorize_tag(id_tag=id_tag)
+        return call_result.Authorize(id_tag_info={"status": "Accepted" if active else "Invalid"})
+
     @on(action=Action.start_transaction)  # type: ignore[misc]  # OCPP is untyped.
     async def start_transaction(
         self, connector_id: int, id_tag: str, meter_start: int, timestamp: str, **kwargs: Any
     ) -> Any:
-        """Accept demo tags after the session authority commits a transaction."""
+        """Return authorization and a transaction ID after the session decision."""
         station_id: UUID = await self.resolve_station_id(connector_id=connector_id)
         result: dict[str, Any] = await session_request(
             method="POST",
@@ -108,10 +115,21 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
                 "connector_id": connector_id,
                 "started_at": timestamp,
                 "meter_start_wh": meter_start,
+                "id_tag": id_tag,
             },
         )
+        authorization_status: object = result.get("authorization_status")
+        transaction_id: object = result.get("transaction_id")
+        if (
+            authorization_status not in ("accepted", "invalid")
+            or not isinstance(transaction_id, int)
+            or isinstance(transaction_id, bool)
+            or transaction_id <= 0
+        ):
+            raise InternalError(description="session service returned an invalid start response")
         return call_result.StartTransaction(
-            transaction_id=result["transaction_id"], id_tag_info={"status": "Accepted"}
+            transaction_id=transaction_id,
+            id_tag_info={"status": "Accepted" if authorization_status == "accepted" else "Invalid"},
         )
 
     @on(action=Action.meter_values)  # type: ignore[misc]  # OCPP is untyped.
@@ -182,4 +200,5 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
                 "meter_stop_wh": meter_stop,
             },
         )
-        return call_result.StopTransaction(id_tag_info={"status": "Accepted"})
+        # The stop is a device report, not a new authorization decision.
+        return call_result.StopTransaction()

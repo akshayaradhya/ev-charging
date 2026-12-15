@@ -21,6 +21,16 @@ curl -sS -X POST http://localhost:8000/stations \
 
 Save the returned station `id`. OCPP identities must be unique; choose a new identity or reuse an existing registration if repeating the demo. If you have a database from an earlier version, read [migrations](docs/migrations.md): the current baseline cannot upgrade all historical schemas.
 
+Register the simulator's local charging identifier before starting a session:
+
+```sh
+curl -sS -X PUT http://localhost:8000/charging-tags \
+  -H 'Content-Type: application/json' \
+  -d '{"id_tag":"DEMO","active":true,"expected_version":0}'
+```
+
+Version zero creates a tag; if it already exists, read it with `GET /charging-tags?id_tag=DEMO` and use its returned version for an update. Set `active` to `false` to disable it; previously reported sessions can still report readings and stop. Before starting, the simulator sends OCPP `Authorize` and stops if the identifier is unknown or inactive. If a charger nevertheless reports a start with an invalid identifier, the platform records that reported transaction and can process a later stop. Use the simulator's `--id-tag` option to choose another identifier.
+
 Run a simulated charging session:
 
 ```sh

@@ -26,6 +26,9 @@ class Activity(BaseModel):
     occurred_at: datetime
     recorded_at: datetime
     energy_wh: int | None = Field(description="Consumption in Wh for a completed session.")
+    authorization_status: Literal["accepted", "invalid", "not_checked"] | None = Field(
+        default=None, description="Tag decision at session start, if available."
+    )
     status: str | None = Field(description="Connector status reported by the charger, if present.")
     error_code: str | None = Field(description="Error code reported by the charger, if present.")
     device_timestamp: datetime | None = Field(

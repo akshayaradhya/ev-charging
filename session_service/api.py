@@ -1,14 +1,59 @@
 """Internal HTTP endpoints for the charging-session service."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 
+from common.db import connect
 from session_service import service
-from session_service.models import MeterUpdate, SessionView, StartSession, StopSession
+from session_service.models import (
+    ChargingTag,
+    ChargingTagView,
+    MeterUpdate,
+    SessionView,
+    StartSession,
+    StopSession,
+)
 
 router: APIRouter = APIRouter()
+
+
+@router.put(path="/charging-tags", response_model=ChargingTagView)
+def set_charging_tag(data: ChargingTag) -> ChargingTagView:
+    """Create or update a permission only at the caller's observed version."""
+    with connect() as conn:
+        row: dict[str, Any] | None
+        if data.expected_version == 0:
+            row = conn.execute(
+                query="INSERT INTO charging_tags (id_tag, active, version) VALUES (%s, %s, 1) "
+                "ON CONFLICT (lower(id_tag)) DO NOTHING RETURNING id_tag, active, version",
+                params=(data.id_tag, data.active),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                query="UPDATE charging_tags SET active = %s, version = version + 1 "
+                "WHERE lower(id_tag) = lower(%s) AND version = %s "
+                "RETURNING id_tag, active, version",
+                params=(data.active, data.id_tag, data.expected_version),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=409, detail="charging tag version conflict")
+        return ChargingTagView.model_validate(obj=row)
+
+
+@router.get(path="/charging-tags", response_model=ChargingTagView)
+def get_charging_tag(id_tag: Annotated[str, Query(min_length=1, max_length=20)]) -> ChargingTagView:
+    """Return a permission's current state and version."""
+    with connect() as conn:
+        row: dict[str, Any] | None = conn.execute(
+            query="SELECT id_tag, active, version FROM charging_tags "
+            "WHERE lower(id_tag) = lower(%s)",
+            params=(id_tag,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="charging tag not found")
+    return ChargingTagView.model_validate(obj=row)
 
 
 @router.get(path="/health/ready")

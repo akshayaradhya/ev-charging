@@ -8,10 +8,62 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import TypeAdapter, ValidationError
 
 from app.sessions.client import SESSION_SERVICE_URL
-from app.sessions.models import SessionObservation
+from app.sessions.models import ChargingTag, ChargingTagView, SessionObservation
 
 router: APIRouter = APIRouter()
 SESSION_LIST: TypeAdapter[list[SessionObservation]] = TypeAdapter(list[SessionObservation])
+
+
+@router.put(path="/charging-tags", response_model=ChargingTagView)
+async def set_charging_tag(data: ChargingTag) -> ChargingTagView:
+    """Create or update a local charging permission in the session service."""
+    try:
+        async with httpx.AsyncClient(base_url=SESSION_SERVICE_URL, timeout=5.0) as client:
+            response: httpx.Response = await client.put(
+                url="/charging-tags", json=data.model_dump(mode="json")
+            )
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=503, detail="tag update outcome unknown") from exc
+    if response.status_code == 409:
+        raise HTTPException(status_code=409, detail="charging tag version conflict")
+    if response.is_error:
+        raise HTTPException(status_code=502, detail="session service failed")
+    try:
+        return ChargingTagView.model_validate_json(json_data=response.content)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=502, detail="session service returned invalid data"
+        ) from exc
+
+
+@router.get(path="/charging-tags", response_model=ChargingTagView)
+async def get_charging_tag(
+    id_tag: Annotated[str, Query(min_length=1, max_length=20)],
+) -> ChargingTagView:
+    """Return the current local charging permission and version."""
+    try:
+        async with httpx.AsyncClient(base_url=SESSION_SERVICE_URL, timeout=5.0) as client:
+            response: httpx.Response = await client.get(
+                url="/charging-tags", params={"id_tag": id_tag}
+            )
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=503, detail="session service unavailable") from exc
+    if response.status_code == 404:
+        try:
+            body: object = response.json()
+        except ValueError as exc:
+            raise HTTPException(status_code=502, detail="session service failed") from exc
+        if isinstance(body, dict) and body.get("detail") == "charging tag not found":
+            raise HTTPException(status_code=404, detail="charging tag not found")
+        raise HTTPException(status_code=502, detail="session service failed")
+    if response.is_error:
+        raise HTTPException(status_code=502, detail="session service failed")
+    try:
+        return ChargingTagView.model_validate_json(json_data=response.content)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=502, detail="session service returned invalid data"
+        ) from exc
 
 
 @router.get(path="/sessions/{transaction_id}")

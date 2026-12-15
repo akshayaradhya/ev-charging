@@ -1,13 +1,68 @@
 """Exercise validation at the gateway's OCPP handler boundary."""
 
 import asyncio
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+import httpx
 import pytest
-from ocpp.exceptions import PropertyConstraintViolationError
+from fastapi import HTTPException
+from ocpp.exceptions import InternalError, PropertyConstraintViolationError
 
 from app.ocpp.charger import Charger, SocketAdapter
+from app.sessions.api import get_charging_tag
+from app.sessions.client import authorize_tag
+
+
+def test_authorize_distinguishes_missing_tag_from_missing_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing service route is an error, not a decision about the credential."""
+    detail: str = "charging tag not found"
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Return either an explicit tag miss or a missing upstream route."""
+        return httpx.Response(status_code=404, json={"detail": detail})
+
+    original: type[httpx.AsyncClient] = httpx.AsyncClient
+
+    def client_factory(**kwargs: Any) -> httpx.AsyncClient:
+        """Route the client through the controlled session-service response."""
+        return original(transport=httpx.MockTransport(handler=handle), **kwargs)
+
+    monkeypatch.setattr(target=httpx, name="AsyncClient", value=client_factory)
+    assert asyncio.run(main=authorize_tag(id_tag="test")) is False
+    detail = "Not Found"
+    with pytest.raises(InternalError):
+        asyncio.run(main=authorize_tag(id_tag="test"))
+
+
+@pytest.mark.parametrize(
+    ("body", "expected_status"),
+    [({"detail": "charging tag not found"}, 404), ({"detail": "Not Found"}, 502), (None, 502)],
+)
+def test_tag_lookup_distinguishes_upstream_errors(
+    monkeypatch: pytest.MonkeyPatch, body: dict[str, str] | None, expected_status: int
+) -> None:
+    """Only an explicit upstream tag miss is reported as a missing tag."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Return a tag miss, a missing route, or an invalid response."""
+        if body is None:
+            return httpx.Response(status_code=404, content=b"not json")
+        return httpx.Response(status_code=404, json=body)
+
+    original: type[httpx.AsyncClient] = httpx.AsyncClient
+
+    def client_factory(**kwargs: Any) -> httpx.AsyncClient:
+        """Route requests to the simulated session service."""
+        return original(transport=httpx.MockTransport(handler=handle), **kwargs)
+
+    monkeypatch.setattr(target=httpx, name="AsyncClient", value=client_factory)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(main=get_charging_tag(id_tag="test"))
+    assert exc.value.status_code == expected_status
 
 
 def test_meter_value_rejects_non_string_when_called_directly(

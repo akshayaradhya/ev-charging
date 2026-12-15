@@ -12,6 +12,7 @@ from activity_service.api import activity
 from activity_service.main import app
 from activity_service.repository import record_activity
 from common.broker import QUEUE, connect_broker, declare_queue
+from common.db import connect
 from common.events import SessionEvent
 from migrations.runner import migrate
 from session_service.models import StartSession, StopSession
@@ -22,20 +23,33 @@ from session_service.service import start, stop
 def test_delivery_recovery_and_deduplication(isolated_database: str) -> None:
     """A post-confirm publisher failure and an unacked delivery do not lose or duplicate history."""
     migrate(service="session")
+    with connect() as conn:
+        conn.execute(
+            query="INSERT INTO charging_tags (id_tag, active, version) VALUES (%s, %s, 1)",
+            params=("DEMO", True),
+        )
     migrate(service="activity")
     station_id = uuid4()
     operation_id = uuid4()
     started_at = datetime.now(UTC)
     session = start(
         data=StartSession(
-            station_id=station_id, connector_id=1, started_at=started_at, meter_start_wh=100
+            station_id=station_id,
+            connector_id=1,
+            started_at=started_at,
+            meter_start_wh=100,
+            id_tag="DEMO",
         ),
         operation_id=operation_id,
     )
     assert (
         start(
             data=StartSession(
-                station_id=station_id, connector_id=1, started_at=started_at, meter_start_wh=100
+                station_id=station_id,
+                connector_id=1,
+                started_at=started_at,
+                meter_start_wh=100,
+                id_tag="DEMO",
             ),
             operation_id=operation_id,
         ).id
@@ -44,7 +58,11 @@ def test_delivery_recovery_and_deduplication(isolated_database: str) -> None:
     with pytest.raises(HTTPException):
         start(
             data=StartSession(
-                station_id=station_id, connector_id=1, started_at=started_at, meter_start_wh=100
+                station_id=station_id,
+                connector_id=1,
+                started_at=started_at,
+                meter_start_wh=100,
+                id_tag="DEMO",
             )
         )
     stop(
@@ -115,6 +133,11 @@ def test_consumer_process_restart_processes_queued_event(isolated_database: str)
     import time
 
     migrate(service="session")
+    with connect() as conn:
+        conn.execute(
+            query="INSERT INTO charging_tags (id_tag, active, version) VALUES (%s, %s, 1)",
+            params=("DEMO", True),
+        )
     migrate(service="activity")
     station_id = uuid4()
     started_at = datetime.now(UTC)
@@ -145,7 +168,11 @@ def test_consumer_process_restart_processes_queued_event(isolated_database: str)
     try:
         session = start(
             data=StartSession(
-                station_id=station_id, connector_id=1, started_at=started_at, meter_start_wh=100
+                station_id=station_id,
+                connector_id=1,
+                started_at=started_at,
+                meter_start_wh=100,
+                id_tag="DEMO",
             )
         )
         assert publish_one(channel=channel)
@@ -186,6 +213,11 @@ def test_station_observations_and_session_timeline(isolated_database: str) -> No
 
     migrate(service="station")
     migrate(service="session")
+    with connect() as conn:
+        conn.execute(
+            query="INSERT INTO charging_tags (id_tag, active, version) VALUES (%s, %s, 1)",
+            params=("DEMO", True),
+        )
     migrate(service="activity")
     broker: Any = connect_broker()
     channel: Any = broker.channel()
@@ -324,12 +356,21 @@ def test_disconnect_preserves_active_session_and_reported_fault(isolated_databas
 
     migrate(service="station")
     migrate(service="session")
+    with connect() as conn:
+        conn.execute(
+            query="INSERT INTO charging_tags (id_tag, active, version) VALUES (%s, %s, 1)",
+            params=("DEMO", True),
+        )
     station_id: UUID = uuid4()
     register_station(station_id=station_id, ocpp_identity="fault", connectors=[1])
     record_connection(ocpp_identity="fault", state="connected")
     session = start(
         data=StartSession(
-            station_id=station_id, connector_id=1, started_at=datetime.now(UTC), meter_start_wh=10
+            station_id=station_id,
+            connector_id=1,
+            started_at=datetime.now(UTC),
+            meter_start_wh=10,
+            id_tag="DEMO",
         )
     )
     assert record_status(
@@ -421,3 +462,36 @@ def test_incomplete_station_event_is_rejected() -> None:
                 "occurred_at": datetime.now(UTC).isoformat(),
             }
         )
+
+
+def test_activity_records_authorization_and_accepts_legacy_events(isolated_database: str) -> None:
+    """New session events preserve their decision; old events remain distinguishable."""
+    migrate(service="session")
+    migrate(service="activity")
+    station_id: UUID = uuid4()
+    started_at: datetime = datetime.now(UTC)
+    session = start(
+        data=StartSession(
+            station_id=station_id,
+            connector_id=1,
+            started_at=started_at,
+            meter_start_wh=100,
+            id_tag="UNKNOWN",
+        )
+    )
+    assert session.authorization_status == "invalid"
+    with connect() as conn:
+        row: dict[str, Any] | None = conn.execute(
+            query="SELECT payload FROM session_outbox WHERE payload->>'session_id' = %s",
+            params=(str(session.id),),
+        ).fetchone()
+    assert row is not None
+    event: SessionEvent = SessionEvent.model_validate(row["payload"])
+    assert event.authorization_status == "invalid"
+    record_activity(event=event)
+    legacy: dict[str, Any] = event.model_dump(mode="json", exclude={"authorization_status"})
+    legacy["event_id"] = str(uuid4())
+    record_activity(event=SessionEvent.model_validate(legacy))
+    entries = activity(station_id=station_id)
+    assert len(entries) == 2
+    assert {entry.authorization_status for entry in entries} == {"invalid", None}

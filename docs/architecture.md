@@ -31,7 +31,7 @@ The gateway and station registry run in the same Python application. The session
 | Component | Responsibility | Important boundary |
 | --- | --- | --- |
 | Gateway and station registry | Registration, OCPP connections, protocol translation and latest station and connector observations. | A connection is a transport observation; a connector status is a device report. Neither alone guarantees physical availability. |
-| Session service | Authoritative session lifecycle, transaction ID, meter readings and energy calculation. | The gateway requests a decision over HTTP and responds after the session transaction commits. |
+| Session service | Local charging-tag permissions, authoritative session lifecycle, transaction ID, meter readings and energy calculation. | The gateway requests a decision over HTTP and responds after the session transaction commits. |
 | Activity service | Consume published observations and session events into a queryable station history. | This derived view can lag and is not the authoritative session or live connection state. |
 | Simulator | Send supported charger messages and demonstrate a charging session. | It shares the gateway's OCPP library; a successful demo is not independent interoperability evidence. |
 | PostgreSQL and RabbitMQ | Store service-owned data and outboxes; transport events to the activity consumer. | A broker confirmation and an activity database commit are different outcomes. |
@@ -91,7 +91,7 @@ The timeline is ordered by when the activity service recorded each event, not ne
 - **Station identity:** the platform UUID identifies a station internally; `ocpp_identity` is the charger-supplied identity used to connect. A connector number belongs to one station.
 - **Connection observation:** the gateway records `connected` or `disconnected` when it sees a socket event. At startup it changes previously connected rows to `unknown`; a crash can leave old observations until restart. Only one gateway process is supported.
 - **Device report:** connector status, error code and optional device timestamp come from the charger. `received_at` is the platform receipt time. A disconnected station can retain its last status.
-- **Session:** the session service is authoritative for its active or completed state and accepted readings. The database enforces at most one active session per station and connector. Disconnecting does not complete a session.
+- **Session:** the session service records the charger-reported transaction, its tag decision, active or completed state and accepted readings. An invalid tag decision does not prove the charger stopped or that no energy flowed. The database enforces at most one active session per station and connector. Disconnecting does not complete a session.
 - **Activity:** an eventually consistent history of processed events from the gateway and session service. It is not a complete audit log or automatic reconciliation mechanism.
 
 ## Failure and operation boundaries
