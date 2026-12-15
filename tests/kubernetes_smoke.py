@@ -132,6 +132,27 @@ def main() -> None:
     if args.verify_transaction is not None:
         verify_completed(transaction_id=args.verify_transaction)
         return
+    try:
+        existing: dict[str, Any] = request(path="/charging-tags?id_tag=DEMO")
+        version: int = existing["version"]
+    except HTTPError as exc:
+        if exc.code != 404:
+            raise
+        version = 0
+    payload: bytes = json.dumps(
+        {"id_tag": "DEMO", "active": True, "expected_version": version}
+    ).encode()
+    with urlopen(
+        Request(
+            url=f"{BASE}/charging-tags",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="PUT",
+        ),
+        timeout=10,
+    ) as reply:
+        if reply.status != 200:
+            raise AssertionError(f"could not activate demo tag: {reply.status}")
     verify_gateway_dns()
     print("Verified gateway Pod DNS through the headless Service", flush=True)
     completed_id: int = run_session(interrupted=False)

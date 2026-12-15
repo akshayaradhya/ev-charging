@@ -4,7 +4,7 @@ These are current local-demo decisions for station registration, connection and 
 
 ## Protocol and registration
 
-The gateway supports a subset of OCPP 1.6 JSON over WebSocket using Mobility House `ocpp` 2.0.0. The WebSocket path is `/ocpp/{ocpp_identity}` and requires the `ocpp1.6` subprotocol. The implemented charger-initiated messages are `BootNotification`, `StatusNotification`, `StartTransaction`, `MeterValues` and `StopTransaction`. See [session design](session-slice.md) for the supported transaction subset and response and failure behavior.
+The gateway supports a subset of OCPP 1.6 JSON over WebSocket using Mobility House `ocpp` 2.0.0. The WebSocket path is `/ocpp/{ocpp_identity}` and requires the `ocpp1.6` subprotocol. The implemented charger-initiated messages are `BootNotification`, `StatusNotification`, `Authorize`, `StartTransaction`, `MeterValues` and `StopTransaction`. See [session design](session-slice.md) for the supported transaction subset and response and failure behavior.
 
 A station has a platform UUID and a unique operator-provided OCPP identity. Only registered identities can connect. Unknown identities and concurrent duplicate connections are rejected during the WebSocket handshake. Identity alone is not authentication. Registration cannot be disabled or deleted. Both API and charger transport are unauthenticated and unencrypted and are suitable only for a trusted local demo.
 

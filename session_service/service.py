@@ -51,11 +51,23 @@ def create_session(
     conn: psycopg.Connection[dict[str, Any]], data: StartSession, operation_id: UUID | None
 ) -> dict[str, Any]:
     """Insert a session using the caller's transaction and return its response snapshot."""
+    tag: dict[str, Any] | None = conn.execute(
+        query="SELECT active FROM charging_tags WHERE lower(id_tag) = lower(%s) FOR SHARE",
+        params=(data.id_tag,),
+    ).fetchone()
+    authorization_status: str = "accepted" if tag is not None and tag["active"] else "invalid"
     row: dict[str, Any] | None = conn.execute(
         query="""INSERT INTO charging_sessions
-           (id, station_id, connector_id, state, started_at, meter_start_wh)
-           VALUES (%s, %s, %s, 'active', %s, %s) RETURNING *""",
-        params=(uuid4(), data.station_id, data.connector_id, data.started_at, data.meter_start_wh),
+           (id, station_id, connector_id, state, started_at, meter_start_wh, authorization_status)
+           VALUES (%s, %s, %s, 'active', %s, %s, %s) RETURNING *""",
+        params=(
+            uuid4(),
+            data.station_id,
+            data.connector_id,
+            data.started_at,
+            data.meter_start_wh,
+            authorization_status,
+        ),
     ).fetchone()
     if row is None:
         raise RuntimeError("insert did not return a session")

@@ -48,6 +48,16 @@ def start_server(
             raise RuntimeError("server failed to start")
         try:
             httpx.get(url=f"http://127.0.0.1:{port}/docs", timeout=0.2)
+            if module == "session_service.main:app":
+                response: httpx.Response = httpx.get(
+                    url=f"http://127.0.0.1:{port}/charging-tags", params={"id_tag": "DEMO"}
+                )
+                if response.status_code == 404:
+                    response = httpx.put(
+                        url=f"http://127.0.0.1:{port}/charging-tags",
+                        json={"id_tag": "DEMO", "active": True, "expected_version": 0},
+                    )
+                response.raise_for_status()
             return process
         except httpx.TransportError:
             time.sleep(0.1)
@@ -341,7 +351,7 @@ def test_offline_reading_and_stop_are_reported_after_reconnect(isolated_database
         stop_server(process=service)
 
 
-def test_session_across_gateway_and_service_restart() -> None:
+def test_session_across_gateway_and_service_restart(isolated_database: str) -> None:
     """Run the simulator, check the recorded energy and enforce session invariants."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -398,6 +408,7 @@ def test_session_across_gateway_and_service_restart() -> None:
             "connector_id": 2,
             "started_at": "2026-01-01T00:00:00Z",
             "meter_start_wh": 100,
+            "id_tag": "DEMO",
         }
         with ThreadPoolExecutor(max_workers=2) as pool:
             results: list[httpx.Response] = list(
@@ -462,7 +473,7 @@ def start_disconnect_proxy(port: int, upstream: str) -> subprocess.Popen[bytes]:
 
 
 @pytest.mark.parametrize(argnames="failure_mode", argvalues=["http_503", "disconnect"])
-def test_internal_replay_and_post_commit_failure(failure_mode: str) -> None:
+def test_internal_replay_and_post_commit_failure(failure_mode: str, isolated_database: str) -> None:
     """Recover from a 503 or dropped connection after a session service commit."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -531,6 +542,7 @@ def test_internal_replay_and_post_commit_failure(failure_mode: str) -> None:
             "connector_id": 2,
             "started_at": "2026-01-01T00:00:00Z",
             "meter_start_wh": 100,
+            "id_tag": "DEMO",
         }
         with ThreadPoolExecutor(max_workers=2) as pool:
             responses: list[httpx.Response] = list(

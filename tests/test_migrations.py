@@ -28,7 +28,7 @@ def test_baselines_apply_once_with_concurrent_startups(isolated_database: str) -
             "station_activity_outbox",
         )
         assert conn.execute(query="SELECT version_num FROM alembic_session_version").fetchone() == (
-            "session_activity_outbox",
+            "session_charging_tags",
         )
         for relation in (
             "stations",
@@ -194,11 +194,12 @@ def test_activity_upgrade_preserves_existing_event(isolated_database: str) -> No
         with engine.connect() as connection:
             row = connection.execute(
                 statement=text(
-                    text="SELECT event_type, source FROM session_activity WHERE event_id = :id"
+                    text="SELECT event_type, source, authorization_status "
+                    "FROM session_activity WHERE event_id = :id"
                 ),
                 parameters={"id": event_id},
             ).one()
-            assert row == ("session.started", "session-service")
+            assert row == ("session.started", "session-service", None)
     finally:
         engine.dispose()
 
@@ -241,5 +242,90 @@ def test_station_outbox_upgrade_preserves_observations(isolated_database: str) -
                 ).scalar_one()
                 == 0
             )
+    finally:
+        engine.dispose()
+
+
+def test_charging_tags_upgrade_preserves_sessions(isolated_database: str) -> None:
+    """Adding charging permissions retains sessions from the previous revision."""
+    engine: Engine = create_engine(
+        url=make_url(name_or_url=isolated_database).set(drivername="postgresql+psycopg")
+    )
+    config: Config = Config()
+    config.set_main_option(name="script_location", value=str(MIGRATIONS_ROOT / "session"))
+    session_id: UUID = uuid4()
+    try:
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            command.upgrade(config=config, revision="session_activity_outbox")
+            connection.execute(
+                statement=text(
+                    text="INSERT INTO charging_sessions "
+                    "(id, station_id, connector_id, state, started_at, meter_start_wh) "
+                    "VALUES (:id, :station, 1, 'active', now(), 10)"
+                ),
+                parameters={"id": session_id, "station": uuid4()},
+            )
+        migrate(service="session")
+        with engine.connect() as connection:
+            assert (
+                connection.execute(
+                    statement=text(
+                        text="SELECT meter_start_wh FROM charging_sessions WHERE id = :id"
+                    ),
+                    parameters={"id": session_id},
+                ).scalar_one()
+                == 10
+            )
+            assert (
+                connection.execute(
+                    statement=text(text="SELECT count(*) FROM charging_tags")
+                ).scalar_one()
+                == 0
+            )
+            assert (
+                connection.execute(
+                    statement=text(
+                        text="SELECT authorization_status FROM charging_sessions WHERE id = :id"
+                    ),
+                    parameters={"id": session_id},
+                ).scalar_one()
+                == "not_checked"
+            )
+    finally:
+        engine.dispose()
+
+
+def test_activity_authorization_upgrade_preserves_previous_rows(isolated_database: str) -> None:
+    """The previous activity schema upgrades without inventing a tag decision."""
+    engine: Engine = create_engine(
+        url=make_url(name_or_url=isolated_database).set(drivername="postgresql+psycopg")
+    )
+    config: Config = Config()
+    config.set_main_option(name="script_location", value=str(MIGRATIONS_ROOT / "activity"))
+    event_id: UUID = uuid4()
+    try:
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            command.upgrade(config=config, revision="activity_station_events")
+            connection.execute(
+                statement=text(
+                    text="INSERT INTO session_activity (event_id, event_type, session_id, "
+                    "transaction_id, station_id, connector_id, occurred_at, source) "
+                    "VALUES (:id, 'session.started', :session, 1, :station, 1, now(), "
+                    "'session-service')"
+                ),
+                parameters={"id": event_id, "session": uuid4(), "station": uuid4()},
+            )
+        migrate(service="activity")
+        with engine.connect() as connection:
+            row = connection.execute(
+                statement=text(
+                    text="SELECT event_type, authorization_status FROM session_activity "
+                    "WHERE event_id = :id"
+                ),
+                parameters={"id": event_id},
+            ).one()
+            assert row == ("session.started", None)
     finally:
         engine.dispose()

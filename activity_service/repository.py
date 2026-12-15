@@ -14,8 +14,8 @@ def record_activity(event: ActivityEvent) -> None:
         conn.execute(
             query="INSERT INTO session_activity (event_id, event_type, session_id, "
             "transaction_id, station_id, connector_id, occurred_at, energy_wh, source, "
-            "status, error_code, device_timestamp) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "status, error_code, device_timestamp, authorization_status) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (event_id) DO NOTHING",
             params=(
                 event.event_id,
@@ -30,6 +30,7 @@ def record_activity(event: ActivityEvent) -> None:
                 event.status if isinstance(event, StationEvent) else None,
                 event.error_code if isinstance(event, StationEvent) else None,
                 event.device_timestamp if isinstance(event, StationEvent) else None,
+                event.authorization_status if isinstance(event, SessionEvent) else None,
             ),
         )
 

@@ -21,6 +21,7 @@ class SessionEvent(BaseModel):
     occurred_at: datetime
     operation_id: UUID | None = None
     energy_wh: int | None = Field(default=None, ge=0)
+    authorization_status: Literal["accepted", "invalid", "not_checked"] | None = None
 
 
 class StationEvent(BaseModel):

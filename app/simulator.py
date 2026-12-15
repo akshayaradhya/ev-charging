@@ -23,6 +23,7 @@ async def run(
     disconnect_after_start: bool = False,
     reconnect_after_offline: bool = False,
     offline_seconds: float = 2,
+    id_tag: str = "DEMO",
 ) -> None:
     """Run a demo transaction, optionally reporting offline data after reconnecting."""
     offline_transaction_id: int | None = None
@@ -55,22 +56,39 @@ async def run(
             )
             print("Connector status: Available", flush=True)
             if session:
+                authorization: object = await charger.call(
+                    payload=call.Authorize(id_tag=id_tag), suppress=False
+                )
+                if not isinstance(authorization, call_result.Authorize):
+                    raise RuntimeError("charger did not receive a valid authorization response")
+                if authorization.id_tag_info["status"] != "Accepted":
+                    raise RuntimeError("charging identifier was not authorized")
                 timestamp: str = datetime.now(UTC).isoformat()
                 start: object = await charger.call(
                     payload=call.StartTransaction(
                         connector_id=connector,
-                        id_tag="DEMO",
+                        id_tag=id_tag,
                         meter_start=10_000,
                         timestamp=timestamp,
                     ),
                     suppress=False,
                 )
-                if (
-                    not isinstance(start, call_result.StartTransaction)
-                    or start.id_tag_info["status"] != "Accepted"
-                ):
-                    raise RuntimeError("transaction start was not accepted")
+                if not isinstance(start, call_result.StartTransaction):
+                    raise RuntimeError("charger did not receive a valid start response")
                 transaction_id: int = start.transaction_id
+                if start.id_tag_info["status"] != "Accepted":
+                    stopped: object = await charger.call(
+                        payload=call.StopTransaction(
+                            transaction_id=transaction_id,
+                            meter_stop=10_000,
+                            timestamp=datetime.now(UTC).isoformat(),
+                            reason="DeAuthorized",
+                        ),
+                        suppress=False,
+                    )
+                    if not isinstance(stopped, call_result.StopTransaction):
+                        raise RuntimeError("charger did not receive a valid stop response")
+                    raise RuntimeError("transaction was deauthorized after starting")
                 if disconnect_after_start:
                     print(f"Started transaction: {transaction_id}; disconnecting", flush=True)
                     return
@@ -190,6 +208,7 @@ def main() -> None:
     parser.add_argument("--url", default="ws://app:8000/ocpp")
     parser.add_argument("--ocpp-identity", default="demo-1")
     parser.add_argument("--connector", type=int, default=1)
+    parser.add_argument("--id-tag", default="DEMO", help="Simulated charging identifier.")
     parser.add_argument("--hold", type=float, default=30)
     parser.add_argument("--session", action="store_true", help="Run a 3,500 Wh charging session.")
     parser.add_argument(
@@ -224,6 +243,7 @@ def main() -> None:
             disconnect_after_start=args.disconnect_after_start,
             reconnect_after_offline=args.reconnect_after_offline,
             offline_seconds=args.offline_seconds,
+            id_tag=args.id_tag,
         )
     )
 

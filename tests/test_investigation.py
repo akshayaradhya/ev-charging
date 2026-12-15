@@ -26,6 +26,11 @@ def test_operator_investigates_disconnect(
     """A real charger disconnect leaves the session active and its events discoverable."""
     migrate(service="station")
     migrate(service="session")
+    with connect() as conn:
+        conn.execute(
+            query="INSERT INTO charging_tags (id_tag, active, version) VALUES (%s, %s, 1)",
+            params=("DEMO", True),
+        )
     migrate(service="activity")
     broker: Any = connect_broker()
     channel: Any = broker.channel()

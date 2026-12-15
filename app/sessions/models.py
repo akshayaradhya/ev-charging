@@ -7,6 +7,22 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 
+class ChargingTag(BaseModel):
+    """Local permission to start charging with an OCPP identifier."""
+
+    id_tag: str = Field(min_length=1, max_length=20, description="Simulated charging identifier.")
+    active: bool = Field(description="Whether this identifier may start new sessions.")
+    expected_version: int = Field(ge=0, description="Last observed version, or zero to create.")
+
+
+class ChargingTagView(BaseModel):
+    """Current permission and its revision."""
+
+    id_tag: str
+    active: bool
+    version: int
+
+
 class ReadingObservation(BaseModel):
     """An accepted cumulative meter reading and its observation times."""
 
@@ -23,6 +39,9 @@ class SessionObservation(BaseModel):
     station_id: UUID = Field(description="Platform station identifier.")
     connector_id: int = Field(description="Physical connector number.")
     state: Literal["active", "completed"] = Field(description="Authoritative session state.")
+    authorization_status: Literal["accepted", "invalid", "not_checked"] = Field(
+        description="Tag decision at reported start; not_checked denotes a historical session."
+    )
     started_at: datetime = Field(description="Device-reported session start time.")
     meter_start_wh: int = Field(description="Starting cumulative energy register in Wh.")
     stopped_at: datetime | None = Field(description="Device-reported stop time, if completed.")
