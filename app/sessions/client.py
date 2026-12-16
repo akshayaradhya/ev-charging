@@ -3,6 +3,7 @@
 import logging
 import os
 from datetime import datetime
+from enum import StrEnum
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -18,6 +19,16 @@ TIMESTAMP: TypeAdapter[datetime] = TypeAdapter(datetime)
 
 
 SESSION_SERVICE_URL: str = os.environ.get("SESSION_SERVICE_URL", "http://session:8001")
+SESSION_REQUEST_TIMEOUT_SECONDS: float = 5.0
+SESSION_REQUEST_ATTEMPTS: int = 2
+
+
+class SessionOperation(StrEnum):
+    """Gateway operations that change an authoritative session."""
+
+    START = "start"
+    READINGS = "readings"
+    STOP = "stop"
 
 
 async def authorize_tag(id_tag: str) -> bool:
@@ -25,7 +36,9 @@ async def authorize_tag(id_tag: str) -> bool:
     if not id_tag:
         return False
     try:
-        async with httpx.AsyncClient(base_url=SESSION_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(
+            base_url=SESSION_SERVICE_URL, timeout=SESSION_REQUEST_TIMEOUT_SECONDS
+        ) as client:
             response: httpx.Response = await client.get(
                 url="/charging-tags", params={"id_tag": id_tag}
             )
@@ -85,7 +98,7 @@ def validate_stop_response(result: SessionObservation, payload: dict[str, Any]) 
 
 def validate_session_response(
     response: httpx.Response,
-    operation: Literal["start", "readings", "stop"],
+    operation: SessionOperation,
     payload: dict[str, Any],
     station_id: UUID,
     transaction_id: int | None,
@@ -94,7 +107,7 @@ def validate_session_response(
     """Validate the session snapshot and its relationship to the reported operation."""
     result: SessionObservation = SessionObservation.model_validate_json(response.content)
     expected_state: Literal["active", "completed"] = (
-        "completed" if operation == "stop" else "active"
+        "completed" if operation == SessionOperation.STOP else "active"
     )
     if (
         not response.is_success
@@ -104,9 +117,9 @@ def validate_session_response(
         or (connector_id is not None and result.connector_id != connector_id)
     ):
         raise ValueError("session response does not match the request")
-    if operation == "start":
+    if operation == SessionOperation.START:
         validate_start_response(result=result, payload=payload)
-    elif operation == "readings":
+    elif operation == SessionOperation.READINGS:
         validate_readings_response(result=result, payload=payload)
     else:
         validate_stop_response(result=result, payload=payload)
@@ -118,7 +131,7 @@ async def session_request(
     path: str,
     payload: dict[str, Any],
     station_id: UUID,
-    operation: Literal["start", "readings", "stop"],
+    operation: SessionOperation,
     transaction_id: int | None = None,
     connector_id: int | None = None,
 ) -> SessionObservation:
@@ -129,8 +142,10 @@ async def session_request(
     """
     operation_id: str = str(uuid4())
     uncertain: bool = False
-    async with httpx.AsyncClient(base_url=SESSION_SERVICE_URL, timeout=5.0) as client:
-        for attempt in range(1, 3):
+    async with httpx.AsyncClient(
+        base_url=SESSION_SERVICE_URL, timeout=SESSION_REQUEST_TIMEOUT_SECONDS
+    ) as client:
+        for attempt in range(1, SESSION_REQUEST_ATTEMPTS + 1):
             try:
                 response: httpx.Response = await client.request(
                     method=method, url=path, json=payload, headers={"Idempotency-Key": operation_id}

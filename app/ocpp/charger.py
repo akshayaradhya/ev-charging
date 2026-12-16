@@ -9,9 +9,16 @@ from fastapi.concurrency import run_in_threadpool
 from ocpp.exceptions import PropertyConstraintViolationError, SecurityError
 from ocpp.routing import on
 from ocpp.v16 import ChargePoint, call_result
-from ocpp.v16.enums import Action
+from ocpp.v16.enums import (
+    Action,
+    AuthorizationStatus,
+    Measurand,
+    RegistrationStatus,
+    UnitOfMeasure,
+    ValueFormat,
+)
 
-from app.sessions.client import authorize_tag, session_request
+from app.sessions.client import SessionOperation, authorize_tag, session_request
 from app.sessions.models import SessionObservation
 from app.stations.repository import record_boot, record_status, resolve_station
 
@@ -51,7 +58,7 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
         await run_in_threadpool(func=record_boot, ocpp_identity=self.id, observed_at=now)
         self.booted = True
         return call_result.BootNotification(
-            current_time=now.isoformat(), interval=300, status="Accepted"
+            current_time=now.isoformat(), interval=300, status=RegistrationStatus.accepted.value
         )
 
     @on(action=Action.status_notification)  # type: ignore[misc]  # OCPP is untyped.
@@ -100,7 +107,13 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
         """Return the current tag decision to a connected, booted charger."""
         await self.resolve_station_id()
         active: bool = await authorize_tag(id_tag=id_tag)
-        return call_result.Authorize(id_tag_info={"status": "Accepted" if active else "Invalid"})
+        return call_result.Authorize(
+            id_tag_info={
+                "status": AuthorizationStatus.accepted.value
+                if active
+                else AuthorizationStatus.invalid.value
+            }
+        )
 
     @on(action=Action.start_transaction)  # type: ignore[misc]  # OCPP is untyped.
     async def start_transaction(
@@ -120,12 +133,14 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
             },
             station_id=station_id,
             connector_id=connector_id,
-            operation="start",
+            operation=SessionOperation.START,
         )
         return call_result.StartTransaction(
             transaction_id=result.transaction_id,
             id_tag_info={
-                "status": "Accepted" if result.authorization_status == "accepted" else "Invalid"
+                "status": AuthorizationStatus.accepted.value
+                if result.authorization_status == "accepted"
+                else AuthorizationStatus.invalid.value
             },
         )
 
@@ -152,10 +167,10 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
                 # Energy.Active.Import.Register is OCPP's cumulative grid-to-charger
                 # energy reading. We accept raw Wh; omitted fields use OCPP defaults.
                 if (
-                    value.get("measurand", "Energy.Active.Import.Register")
-                    != "Energy.Active.Import.Register"
-                    or value.get("unit", "Wh") != "Wh"
-                    or value.get("format", "Raw") != "Raw"
+                    value.get("measurand", Measurand.energy_active_import_register.value)
+                    != Measurand.energy_active_import_register.value
+                    or value.get("unit", UnitOfMeasure.wh.value) != UnitOfMeasure.wh.value
+                    or value.get("format", ValueFormat.raw.value) != ValueFormat.raw.value
                 ):
                     raise ValueError("only raw import register readings in Wh are supported")
                 raw: object = value["value"]
@@ -180,7 +195,7 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
             station_id=station_id,
             connector_id=connector_id,
             transaction_id=transaction_id,
-            operation="readings",
+            operation=SessionOperation.READINGS,
         )
         return call_result.MeterValues()
 
@@ -202,7 +217,7 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
             },
             station_id=station_id,
             transaction_id=transaction_id,
-            operation="stop",
+            operation=SessionOperation.STOP,
         )
         # The stop is a device report, not a new authorization decision.
         return call_result.StopTransaction()

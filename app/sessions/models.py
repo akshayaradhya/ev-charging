@@ -6,11 +6,17 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from common.limits import OCPP_ID_TAG_MAX_LENGTH
+
 
 class ChargingTag(BaseModel):
     """Local permission to start charging with an OCPP identifier."""
 
-    id_tag: str = Field(min_length=1, max_length=20, description="Simulated charging identifier.")
+    id_tag: str = Field(
+        min_length=1,
+        max_length=OCPP_ID_TAG_MAX_LENGTH,
+        description="Simulated charging identifier.",
+    )
     active: bool = Field(description="Whether this identifier may start new sessions.")
     expected_version: int = Field(ge=0, description="Last observed version, or zero to create.")
 

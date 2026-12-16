@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, StrictInt, field_validator
 
+from common.limits import POSTGRES_INTEGER_MAX
+
 
 class Registration(BaseModel):
     """Operator-supplied OCPP identity and physical connector numbers."""
@@ -24,7 +26,7 @@ class Registration(BaseModel):
     @classmethod
     def valid_connectors(cls, value: list[int]) -> list[int]:
         """Reject duplicate IDs and values outside PostgreSQL's integer range."""
-        if any(n <= 0 or n > 2_147_483_647 for n in value) or len(set(value)) != len(value):
+        if any(n <= 0 or n > POSTGRES_INTEGER_MAX for n in value) or len(set(value)) != len(value):
             raise ValueError("connector IDs must be distinct positive 32-bit integers")
         return value
 
