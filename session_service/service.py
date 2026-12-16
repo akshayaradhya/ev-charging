@@ -110,6 +110,32 @@ def start(
         ) from exc
 
 
+def record_readings(
+    conn: psycopg.Connection[dict[str, Any]], transaction_id: int, data: MeterUpdate
+) -> dict[str, Any]:
+    """Append an ordered batch using the caller's transaction and return its snapshot."""
+    row: dict[str, Any] = locked_session(
+        conn=conn, transaction_id=transaction_id, station_id=data.station_id
+    )
+    if row["connector_id"] != data.connector_id:
+        raise HTTPException(status_code=409, detail="connector does not match transaction")
+    previous_time: datetime
+    previous_value: int
+    previous_time, previous_value = latest_reading(conn=conn, row=row)
+    for reading in data.readings:
+        if reading.observed_at < previous_time or reading.energy_wh < previous_value:
+            raise HTTPException(
+                status_code=409, detail="readings must be time-ordered and nondecreasing"
+            )
+        conn.execute(
+            query="INSERT INTO session_meter_readings (session_id, observed_at, energy_wh) "
+            "VALUES (%s, %s, %s)",
+            params=(row["id"], reading.observed_at, reading.energy_wh),
+        )
+        previous_time, previous_value = reading.observed_at, reading.energy_wh
+    return session_view(conn=conn, row=row).model_dump(mode="json")
+
+
 def add_readings(
     transaction_id: int,
     data: MeterUpdate,
@@ -117,40 +143,45 @@ def add_readings(
 ) -> SessionView:
     """Append a batch once per internal key, preserving its original response."""
     with connect() as conn:
-
-        def apply() -> dict[str, Any]:
-            """Validate and commit the ordered readings as one batch."""
-            row: dict[str, Any] = locked_session(
-                conn=conn, transaction_id=transaction_id, station_id=data.station_id
-            )
-            if row["connector_id"] != data.connector_id:
-                raise HTTPException(status_code=409, detail="connector does not match transaction")
-            previous_time: datetime
-            previous_value: int
-            previous_time, previous_value = latest_reading(conn=conn, row=row)
-            for reading in data.readings:
-                if reading.observed_at < previous_time or reading.energy_wh < previous_value:
-                    raise HTTPException(
-                        status_code=409, detail="readings must be time-ordered and nondecreasing"
-                    )
-                conn.execute(
-                    query="INSERT INTO session_meter_readings (session_id, observed_at, energy_wh) "
-                    "VALUES (%s, %s, %s)",
-                    params=(row["id"], reading.observed_at, reading.energy_wh),
-                )
-                previous_time, previous_value = reading.observed_at, reading.energy_wh
-            return session_view(conn=conn, row=row).model_dump(mode="json")
-
         response: dict[str, Any] = perform_once(
             conn=conn,
             operation_id=operation_id,
             operation=f"readings:{transaction_id}",
             request=data,
-            apply=apply,
+            apply=partial(record_readings, conn=conn, transaction_id=transaction_id, data=data),
         )
         view: SessionView = SessionView.model_validate(obj=response)
     log_result(operation="readings", view=view, operation_id=operation_id)
     return view
+
+
+def complete_session(
+    conn: psycopg.Connection[dict[str, Any]],
+    transaction_id: int,
+    data: StopSession,
+    operation_id: UUID | None,
+) -> dict[str, Any]:
+    """Persist a stop and its event using the caller's transaction."""
+    row: dict[str, Any] = locked_session(
+        conn=conn, transaction_id=transaction_id, station_id=data.station_id
+    )
+    previous_time: datetime
+    previous_value: int
+    previous_time, previous_value = latest_reading(conn=conn, row=row)
+    if data.stopped_at < previous_time or data.meter_stop_wh < previous_value:
+        raise HTTPException(
+            status_code=409, detail="stop must not precede the latest accepted reading"
+        )
+    updated: dict[str, Any] | None = conn.execute(
+        query="""UPDATE charging_sessions SET state = 'completed', stopped_at = %s,
+           meter_stop_wh = %s WHERE id = %s RETURNING *""",
+        params=(data.stopped_at, data.meter_stop_wh, row["id"]),
+    ).fetchone()
+    if updated is None:
+        raise RuntimeError("session disappeared during stop")
+    view: SessionView = session_view(conn=conn, row=updated)
+    record_event(conn=conn, view=view, event_type="session.completed", operation_id=operation_id)
+    return view.model_dump(mode="json")
 
 
 def stop(
@@ -160,38 +191,18 @@ def stop(
 ) -> SessionView:
     """Commit a stop once per internal key and replay its original response."""
     with connect() as conn:
-
-        def apply() -> dict[str, Any]:
-            """Validate and persist the final cumulative meter value."""
-            row: dict[str, Any] = locked_session(
-                conn=conn, transaction_id=transaction_id, station_id=data.station_id
-            )
-            previous_time: datetime
-            previous_value: int
-            previous_time, previous_value = latest_reading(conn=conn, row=row)
-            if data.stopped_at < previous_time or data.meter_stop_wh < previous_value:
-                raise HTTPException(
-                    status_code=409, detail="stop must not precede the latest accepted reading"
-                )
-            updated: dict[str, Any] | None = conn.execute(
-                query="""UPDATE charging_sessions SET state = 'completed', stopped_at = %s,
-                   meter_stop_wh = %s WHERE id = %s RETURNING *""",
-                params=(data.stopped_at, data.meter_stop_wh, row["id"]),
-            ).fetchone()
-            if updated is None:
-                raise RuntimeError("session disappeared during stop")
-            view: SessionView = session_view(conn=conn, row=updated)
-            record_event(
-                conn=conn, view=view, event_type="session.completed", operation_id=operation_id
-            )
-            return view.model_dump(mode="json")
-
         response: dict[str, Any] = perform_once(
             conn=conn,
             operation_id=operation_id,
             operation=f"stop:{transaction_id}",
             request=data,
-            apply=apply,
+            apply=partial(
+                complete_session,
+                conn=conn,
+                transaction_id=transaction_id,
+                data=data,
+                operation_id=operation_id,
+            ),
         )
         view: SessionView = SessionView.model_validate(obj=response)
     log_result(operation="stop", view=view, operation_id=operation_id)
