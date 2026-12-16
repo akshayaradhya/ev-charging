@@ -26,7 +26,7 @@ flowchart LR
     ActivityAPI -->|query projection| DB
 ```
 
-The gateway and station registry run in the same Python application. The session API, activity API, two publisher processes and activity consumer run as separate processes under Compose and in the local Kubernetes manifests. Both publishers use the shared publisher implementation but read only their respective outboxes. The services share one PostgreSQL database and local database user; the ownership boundaries below are conventions in code, not enforced database permissions.
+The gateway and station registry run in the same Python application. The session API, activity API, two publisher processes and activity consumer run as separate processes under Compose and in the local Kubernetes manifests. Both publishers use the shared publisher implementation but read only their respective outboxes. The services share one PostgreSQL database but use separate local roles for their service-owned tables. The corresponding publisher and activity consumer use their service role; credentials and setup are for local use only.
 
 | Component | Responsibility | Important boundary |
 | --- | --- | --- |
@@ -100,4 +100,4 @@ Internal gateway-to-session mutations retry once with the same operation ID. The
 
 The outbox and projection retain data without automatic cleanup. There is no broker-restart or storage-loss guarantee established by the current tests, no dead-letter/replay workflow, and a malformed message can block later messages. Both producers depend on their outbox write succeeding in the same transaction as the corresponding state change. See [station activity](session-activity.md).
 
-The local Compose and Kubernetes stacks have no production authentication, transport encryption, service-level database isolation or multi-replica gateway strategy. The [local Kubernetes guide](kubernetes-local.md) describes its deployment and storage limitations. Device authorization is simulated. See [station and protocol decisions](first-slice.md), [local operations](operations.md), and [migrations](migrations.md).
+The local Compose and Kubernetes stacks have no production authentication, transport encryption, database instance isolation or multi-replica gateway strategy. The [local Kubernetes guide](kubernetes-local.md) describes its deployment and storage limitations. Device authorization is simulated. See [station and protocol decisions](first-slice.md), [local operations](operations.md), and [migrations](migrations.md).

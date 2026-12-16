@@ -4,7 +4,7 @@ This is a disposable, single-node **local** deployment for exploring the existin
 
 ## Create and start
 
-The commands create a cluster and change the current kubectl context. Check `kubectl config current-context` before applying or deleting anything. The manifests create the `ev-charging-local` namespace and local-only demonstration credentials in a ConfigMap; they are not secrets. All services are `ClusterIP`. Access the unauthenticated, unencrypted API only through a loopback-bound port forward on a trusted machine.
+The commands create a cluster and change the current kubectl context. Check `kubectl config current-context` before applying or deleting anything. The manifests contain local-only demonstration credentials; they are not secrets. All services are `ClusterIP`. Access the unauthenticated, unencrypted API only through a loopback-bound port forward on a trusted machine.
 
 If upgrading an earlier version of these local manifests where the gateway StatefulSet uses `serviceName: app`, delete that StatefulSet before applying the new manifests: `kubectl -n ev-charging-local delete statefulset app --cascade=foreground`. Kubernetes does not allow changing its `serviceName` in place. This disconnects chargers and the gateway is unavailable until reapplied; it does not delete the database or broker claims. Verify the cluster context first and do not force-delete the Pod.
 
@@ -17,9 +17,13 @@ docker pull postgres:16
 docker pull rabbitmq:3.13-alpine
 kind load docker-image postgres:16 rabbitmq:3.13-alpine --name ev-charging
 kubectl config current-context  # should be kind-ev-charging
-kubectl apply -k deploy/kubernetes/local
+kubectl apply -f deploy/kubernetes/local/namespace.yaml
+kubectl -n ev-charging-local apply -f deploy/kubernetes/local/dependencies.yaml
+kubectl -n ev-charging-local apply -f deploy/kubernetes/local/database-setup.yaml
 kubectl -n ev-charging-local rollout status deployment/db --timeout=180s
 kubectl -n ev-charging-local rollout status deployment/rabbitmq --timeout=180s
+kubectl -n ev-charging-local wait --for=condition=complete job/database-ownership --timeout=180s
+kubectl apply -k deploy/kubernetes/local
 kubectl -n ev-charging-local rollout status deployment/session --timeout=180s
 kubectl -n ev-charging-local rollout status deployment/activity --timeout=180s
 kubectl -n ev-charging-local rollout status statefulset/app --timeout=180s
@@ -29,7 +33,20 @@ kubectl -n ev-charging-local rollout status deployment/activity-consumer --timeo
 kubectl -n ev-charging-local get pods,pvc
 ```
 
-Some application processes can initially fail while PostgreSQL or its migrations start. Kubernetes restarts them; publishers retry their dependencies. The HTTP processes run their existing service-owned migrations at startup; the activity consumer also runs the activity migrations. Advisory locks serialize migrations for each service. There is no separate migration Job or production migration rollout. If a pod remains in `CrashLoopBackOff`, inspect its logs and events instead of assuming it will recover.
+The `database-ownership` Job creates local service roles, sets their passwords and assigns any existing service tables before application workloads are started. It also resets passwords for existing roles, so stop workloads before rerunning it. The Job is applied separately from the workload manifests so its completed, immutable Pod template can be replaced deliberately. The HTTP processes run service-owned migrations at startup; the activity consumer also runs the activity migrations. Advisory locks serialize migrations for each service. This is not a production migration rollout. If setup fails, inspect `kubectl -n ev-charging-local logs job/database-ownership`; if a pod remains in `CrashLoopBackOff`, inspect its logs and events.
+
+For an existing local deployment upgrading from the shared database user, or when changing the setup Job or database credentials, first load the new image into kind. Make sure the passwords in the setup Job and workload manifests match. Stop all application workloads before rerunning setup and applying the workloads. Verify the context and preserve or back up any data that matters. The following commands interrupt connected chargers and leave database and broker volumes intact:
+
+```sh
+kubectl -n ev-charging-local scale statefulset/app --replicas=0 --timeout=180s
+kubectl -n ev-charging-local scale deployment/session deployment/activity deployment/publisher deployment/station-publisher deployment/activity-consumer --replicas=0 --timeout=180s
+kubectl -n ev-charging-local delete job/database-ownership --ignore-not-found
+kubectl -n ev-charging-local apply -f deploy/kubernetes/local/database-setup.yaml
+kubectl -n ev-charging-local wait --for=condition=complete job/database-ownership --timeout=180s
+kubectl apply -k deploy/kubernetes/local
+```
+
+The final apply restores the declared replica counts and installs the service-specific credentials. Check the rollout statuses listed above. The Job is not automatically rerun when its manifest changes or a database volume is replaced; use the same stop-and-rerun procedure before starting workloads against the changed configuration or replacement database. Applying the workload manifests alone does not update the Job or the database passwords.
 
 The broker uses a stable pod hostname matching its RabbitMQ node name, and has a 512 MiB memory limit with reduced Erlang schedulers for the local cluster. The selected limits are demo settings, not capacity recommendations. When rebuilding the same `:local` image tag, load it into kind again and explicitly restart the application workloads; applying unchanged manifests alone does not replace running containers. Stop the gateway first, wait for the upgraded activity consumer, then update the session service and restart the gateway. This interrupts connected chargers and prevents new starts while the gateway and session service use different versions. Do not send requests directly to the session service during the upgrade.
 

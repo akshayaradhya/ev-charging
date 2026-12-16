@@ -1,6 +1,6 @@
 # Session slice: design and limits
 
-The existing application is the operator API, station registry and OCPP gateway. A separate Python process, `session_service.main`, owns charging session decisions and its tables. The gateway resolves the registered station and connector before sending a synchronous HTTP start request to the session service. Registration cannot be disabled or deleted in this slice; adding those operations requires a consistency policy before relying on that lookup. The internal HTTP endpoints and database use local demo credentials and have no authentication. The services use the same PostgreSQL database and database user, so table ownership is a code convention, not enforced by database permissions.
+The existing application is the operator API, station registry and OCPP gateway. A separate Python process, `session_service.main`, owns charging session decisions and its tables. The gateway resolves the registered station and connector before sending a synchronous HTTP start request to the session service. Registration cannot be disabled or deleted in this slice; adding those operations requires a consistency policy before relying on that lookup. The internal HTTP endpoints and database use local demo credentials and have no authentication. The services share one PostgreSQL database but use separate local database roles for their service-owned tables; see [database migrations](migrations.md) for setup and limitations.
 
 ## Normal flow
 

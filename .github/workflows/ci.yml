@@ -44,6 +44,10 @@ jobs:
         env:
           KUBE_CONTEXT: kind-ev-charging
         run: |
+          kubectl --context "$KUBE_CONTEXT" apply -f deploy/kubernetes/local/namespace.yaml
+          kubectl --context "$KUBE_CONTEXT" -n ev-charging-local apply -f deploy/kubernetes/local/dependencies.yaml
+          kubectl --context "$KUBE_CONTEXT" -n ev-charging-local apply -f deploy/kubernetes/local/database-setup.yaml
+          kubectl --context "$KUBE_CONTEXT" -n ev-charging-local wait --for=condition=complete job/database-ownership --timeout=180s
           kubectl --context "$KUBE_CONTEXT" apply -k deploy/kubernetes/local
           tests/kubernetes-smoke.sh
       - name: Show diagnostic state on failure
