@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Header, HTTPException, Query
 
 from common.db import connect
+from common.limits import OCPP_ID_TAG_MAX_LENGTH, POSTGRES_INTEGER_MAX
 from session_service import service
 from session_service.models import (
     ChargingTag,
@@ -43,7 +44,9 @@ def set_charging_tag(data: ChargingTag) -> ChargingTagView:
 
 
 @router.get(path="/charging-tags", response_model=ChargingTagView)
-def get_charging_tag(id_tag: Annotated[str, Query(min_length=1, max_length=20)]) -> ChargingTagView:
+def get_charging_tag(
+    id_tag: Annotated[str, Query(min_length=1, max_length=OCPP_ID_TAG_MAX_LENGTH)],
+) -> ChargingTagView:
     """Return a permission's current state and version."""
     with connect() as conn:
         row: dict[str, Any] | None = conn.execute(
@@ -106,7 +109,7 @@ def list_sessions(
     ] = None,
     before_transaction_id: Annotated[
         int | None,
-        Query(gt=0, le=2_147_483_647, description="Continue before this transaction ID."),
+        Query(gt=0, le=POSTGRES_INTEGER_MAX, description="Continue before this transaction ID."),
     ] = None,
 ) -> list[SessionView]:
     """Return a page of station sessions, newest transaction ID first."""

@@ -6,15 +6,21 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
+from common.limits import OCPP_ID_TAG_MAX_LENGTH, POSTGRES_INTEGER_MAX
+
 
 class StartSession(BaseModel):
     """Trusted gateway request to record a simulated charging start."""
 
     station_id: UUID
-    connector_id: int = Field(gt=0, le=2_147_483_647)
+    connector_id: int = Field(gt=0, le=POSTGRES_INTEGER_MAX)
     started_at: datetime
-    meter_start_wh: int = Field(ge=0, le=2_147_483_647)
-    id_tag: str = Field(min_length=1, max_length=20, description="Simulated charging credential.")
+    meter_start_wh: int = Field(ge=0, le=POSTGRES_INTEGER_MAX)
+    id_tag: str = Field(
+        min_length=1,
+        max_length=OCPP_ID_TAG_MAX_LENGTH,
+        description="Simulated charging credential.",
+    )
 
     @field_validator("started_at")
     @classmethod
@@ -28,7 +34,11 @@ class StartSession(BaseModel):
 class ChargingTag(BaseModel):
     """Local charging permission for an OCPP identifier."""
 
-    id_tag: str = Field(min_length=1, max_length=20, description="Simulated charging identifier.")
+    id_tag: str = Field(
+        min_length=1,
+        max_length=OCPP_ID_TAG_MAX_LENGTH,
+        description="Simulated charging identifier.",
+    )
     active: bool = Field(description="Whether this identifier may start new sessions.")
     expected_version: int = Field(ge=0, description="Last observed version, or zero to create.")
 
@@ -45,7 +55,7 @@ class MeterReading(BaseModel):
     """One cumulative imported-energy reading in whole watt-hours."""
 
     observed_at: datetime
-    energy_wh: int = Field(ge=0, le=2_147_483_647)
+    energy_wh: int = Field(ge=0, le=POSTGRES_INTEGER_MAX)
 
     @field_validator("observed_at")
     @classmethod
@@ -69,7 +79,7 @@ class StopSession(BaseModel):
 
     station_id: UUID
     stopped_at: datetime
-    meter_stop_wh: int = Field(ge=0, le=2_147_483_647)
+    meter_stop_wh: int = Field(ge=0, le=POSTGRES_INTEGER_MAX)
 
     @field_validator("stopped_at")
     @classmethod

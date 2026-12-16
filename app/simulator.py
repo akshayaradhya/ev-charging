@@ -8,7 +8,12 @@ from datetime import UTC, datetime
 
 import websockets
 from ocpp.v16 import ChargePoint, call, call_result
-from ocpp.v16.enums import ChargePointErrorCode, ChargePointStatus
+from ocpp.v16.enums import (
+    AuthorizationStatus,
+    ChargePointErrorCode,
+    ChargePointStatus,
+    RegistrationStatus,
+)
 from websockets.exceptions import InvalidStatusCode
 from websockets.legacy.client import WebSocketClientProtocol
 from websockets.typing import Subprotocol
@@ -44,7 +49,7 @@ async def run(
             if not isinstance(boot, call_result.BootNotification):
                 raise RuntimeError("charger did not receive a valid boot response")
             print(f"Boot: {boot.status}", flush=True)
-            if boot.status != "Accepted":
+            if boot.status != RegistrationStatus.accepted.value:
                 return
             await charger.call(
                 payload=call.StatusNotification(
@@ -61,7 +66,7 @@ async def run(
                 )
                 if not isinstance(authorization, call_result.Authorize):
                     raise RuntimeError("charger did not receive a valid authorization response")
-                if authorization.id_tag_info["status"] != "Accepted":
+                if authorization.id_tag_info["status"] != AuthorizationStatus.accepted.value:
                     raise RuntimeError("charging identifier was not authorized")
                 timestamp: str = datetime.now(UTC).isoformat()
                 start: object = await charger.call(
@@ -76,7 +81,7 @@ async def run(
                 if not isinstance(start, call_result.StartTransaction):
                     raise RuntimeError("charger did not receive a valid start response")
                 transaction_id: int = start.transaction_id
-                if start.id_tag_info["status"] != "Accepted":
+                if start.id_tag_info["status"] != AuthorizationStatus.accepted.value:
                     stopped: object = await charger.call(
                         payload=call.StopTransaction(
                             transaction_id=transaction_id,
@@ -121,7 +126,10 @@ async def run(
                     ),
                     suppress=False,
                 )
-                if not isinstance(boot, call_result.BootNotification) or boot.status != "Accepted":
+                if (
+                    not isinstance(boot, call_result.BootNotification)
+                    or boot.status != RegistrationStatus.accepted.value
+                ):
                     raise RuntimeError("charger did not receive an accepted boot response")
                 await send_completion(
                     charger=charger,

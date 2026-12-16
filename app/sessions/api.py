@@ -7,8 +7,9 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import TypeAdapter, ValidationError
 
-from app.sessions.client import SESSION_SERVICE_URL
+from app.sessions.client import SESSION_REQUEST_TIMEOUT_SECONDS, SESSION_SERVICE_URL
 from app.sessions.models import ChargingTag, ChargingTagView, SessionObservation
+from common.limits import OCPP_ID_TAG_MAX_LENGTH, POSTGRES_INTEGER_MAX
 
 router: APIRouter = APIRouter()
 SESSION_LIST: TypeAdapter[list[SessionObservation]] = TypeAdapter(list[SessionObservation])
@@ -18,7 +19,9 @@ SESSION_LIST: TypeAdapter[list[SessionObservation]] = TypeAdapter(list[SessionOb
 async def set_charging_tag(data: ChargingTag) -> ChargingTagView:
     """Create or update a local charging permission in the session service."""
     try:
-        async with httpx.AsyncClient(base_url=SESSION_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(
+            base_url=SESSION_SERVICE_URL, timeout=SESSION_REQUEST_TIMEOUT_SECONDS
+        ) as client:
             response: httpx.Response = await client.put(
                 url="/charging-tags", json=data.model_dump(mode="json")
             )
@@ -38,11 +41,13 @@ async def set_charging_tag(data: ChargingTag) -> ChargingTagView:
 
 @router.get(path="/charging-tags", response_model=ChargingTagView)
 async def get_charging_tag(
-    id_tag: Annotated[str, Query(min_length=1, max_length=20)],
+    id_tag: Annotated[str, Query(min_length=1, max_length=OCPP_ID_TAG_MAX_LENGTH)],
 ) -> ChargingTagView:
     """Return the current local charging permission and version."""
     try:
-        async with httpx.AsyncClient(base_url=SESSION_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(
+            base_url=SESSION_SERVICE_URL, timeout=SESSION_REQUEST_TIMEOUT_SECONDS
+        ) as client:
             response: httpx.Response = await client.get(
                 url="/charging-tags", params={"id_tag": id_tag}
             )
@@ -70,7 +75,9 @@ async def get_charging_tag(
 async def get_session(transaction_id: int) -> SessionObservation:
     """Proxy the authoritative session view to an operator."""
     try:
-        async with httpx.AsyncClient(base_url=SESSION_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(
+            base_url=SESSION_SERVICE_URL, timeout=SESSION_REQUEST_TIMEOUT_SECONDS
+        ) as client:
             response: httpx.Response = await client.get(url=f"/sessions/{transaction_id}")
     except httpx.RequestError as exc:
         raise HTTPException(status_code=503, detail="session service unavailable") from exc
@@ -98,7 +105,7 @@ async def list_sessions(
     ] = None,
     before_transaction_id: Annotated[
         int | None,
-        Query(gt=0, le=2_147_483_647, description="Continue before this transaction ID."),
+        Query(gt=0, le=POSTGRES_INTEGER_MAX, description="Continue before this transaction ID."),
     ] = None,
 ) -> list[SessionObservation]:
     """Proxy a page of station sessions, optionally filtered by state."""
@@ -108,7 +115,9 @@ async def list_sessions(
     if before_transaction_id is not None:
         params["before_transaction_id"] = before_transaction_id
     try:
-        async with httpx.AsyncClient(base_url=SESSION_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(
+            base_url=SESSION_SERVICE_URL, timeout=SESSION_REQUEST_TIMEOUT_SECONDS
+        ) as client:
             response: httpx.Response = await client.get(
                 url=f"/stations/{station_id}/sessions", params=params
             )

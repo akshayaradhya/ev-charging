@@ -12,7 +12,7 @@ from ocpp.exceptions import InternalError, PropertyConstraintViolationError
 
 from app.ocpp.charger import Charger, SocketAdapter
 from app.sessions.api import get_session
-from app.sessions.client import session_request
+from app.sessions.client import SessionOperation, session_request
 
 
 def session_response(station_id: UUID, transaction_id: int) -> dict[str, Any]:
@@ -198,7 +198,7 @@ def test_rejection_after_uncertain_attempt_remains_unknown(monkeypatch: pytest.M
                 path="/sessions",
                 payload={},
                 station_id=station_id,
-                operation="start",
+                operation=SessionOperation.START,
             )
         )
 
@@ -228,7 +228,7 @@ def test_invalid_response_can_be_recovered_with_same_key(monkeypatch: pytest.Mon
             payload={"started_at": "2026-01-01T00:00:00Z", "meter_start_wh": 0},
             station_id=station_id,
             connector_id=1,
-            operation="start",
+            operation=SessionOperation.START,
         )
     )
     assert result.transaction_id == 3
@@ -249,6 +249,10 @@ def test_first_rejection_is_still_reported_as_rejected(monkeypatch: pytest.Monke
     with pytest.raises(PropertyConstraintViolationError):
         asyncio.run(
             session_request(
-                method="POST", path="/sessions", payload={}, station_id=uuid4(), operation="start"
+                method="POST",
+                path="/sessions",
+                payload={},
+                station_id=uuid4(),
+                operation=SessionOperation.START,
             )
         )

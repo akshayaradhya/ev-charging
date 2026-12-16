@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
-from app.sessions.client import session_request
+from app.sessions.client import SessionOperation, session_request
 from app.sessions.models import SessionObservation
 from common.logging import EventFormatter
 
@@ -71,7 +71,7 @@ def test_retry_logs_share_operation_id_without_exposing_request(
                 },
                 station_id=station_id,
                 connector_id=1,
-                operation="start",
+                operation=SessionOperation.START,
             )
         )
     finally:
