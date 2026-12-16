@@ -31,6 +31,29 @@ class SessionOperation(StrEnum):
     STOP = "stop"
 
 
+def is_expected_not_found(response: httpx.Response, detail: str) -> bool:
+    """Recognize a specific session-service status 404 without treating route errors as data."""
+    if response.status_code != 404:
+        return False
+    try:
+        body: object = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("detail") == detail
+
+
+def parse_charging_tag_response(response: httpx.Response) -> ChargingTagView | None:
+    """Return a tag or a confirmed miss; reject other upstream responses."""
+    if is_expected_not_found(response=response, detail="charging tag not found"):
+        return None
+    if not response.is_success:
+        raise ValueError("session service failed")
+    try:
+        return ChargingTagView.model_validate_json(json_data=response.content)
+    except ValidationError as exc:
+        raise ValueError("session service returned invalid data") from exc
+
+
 async def authorize_tag(id_tag: str) -> bool:
     """Check the current local tag state without making a session decision."""
     if not id_tag:
@@ -44,21 +67,11 @@ async def authorize_tag(id_tag: str) -> bool:
             )
     except httpx.RequestError as exc:
         raise InternalError(description="charging authorization unavailable") from exc
-    if response.status_code == 404:
-        try:
-            body: object = response.json()
-        except ValueError as exc:
-            raise InternalError(description="invalid charging authorization response") from exc
-        if isinstance(body, dict) and body.get("detail") == "charging tag not found":
-            return False
-        raise InternalError(description="charging authorization unavailable")
-    if response.is_error:
-        raise InternalError(description="charging authorization unavailable")
     try:
-        tag: ChargingTagView = ChargingTagView.model_validate_json(json_data=response.content)
-    except ValidationError as exc:
-        raise InternalError(description="invalid charging authorization response") from exc
-    return tag.active
+        tag: ChargingTagView | None = parse_charging_tag_response(response=response)
+    except ValueError as exc:
+        raise InternalError(description="charging authorization unavailable") from exc
+    return tag is not None and tag.active
 
 
 def validate_start_response(result: SessionObservation, payload: dict[str, Any]) -> None:

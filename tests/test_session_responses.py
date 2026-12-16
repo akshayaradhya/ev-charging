@@ -15,6 +15,37 @@ from app.sessions.api import get_session
 from app.sessions.client import SessionOperation, session_request
 
 
+@pytest.mark.parametrize(
+    ("body", "expected_status"),
+    [
+        ({"detail": "session not found"}, 404),
+        ({"detail": "Not Found"}, 502),
+        ([], 502),
+        (None, 502),
+    ],
+)
+def test_session_lookup_distinguishes_missing_session_from_upstream_error(
+    monkeypatch: pytest.MonkeyPatch, body: object, expected_status: int
+) -> None:
+    """Only the session service's explicit missing-session response becomes a status 404."""
+    original: type[httpx.AsyncClient] = httpx.AsyncClient
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Return a missing route, missing session, or malformed error."""
+        if body is None:
+            return httpx.Response(404, content=b"not json")
+        return httpx.Response(404, json=body)
+
+    def client_factory(**kwargs: Any) -> httpx.AsyncClient:
+        """Route requests to the controlled response."""
+        return original(transport=httpx.MockTransport(handle), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(get_session(transaction_id=1))
+    assert exc.value.status_code == expected_status
+
+
 def session_response(station_id: UUID, transaction_id: int) -> dict[str, Any]:
     """Build an active session response that tests can adjust for an operation."""
     return {

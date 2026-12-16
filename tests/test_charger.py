@@ -65,6 +65,50 @@ def test_tag_lookup_distinguishes_upstream_errors(
     assert exc.value.status_code == expected_status
 
 
+@pytest.mark.parametrize("active", [True, False])
+def test_tag_lookup_returns_same_decision_at_both_boundaries(
+    monkeypatch: pytest.MonkeyPatch, active: bool
+) -> None:
+    """The operator API and OCPP authorization use the same validated response."""
+    original: type[httpx.AsyncClient] = httpx.AsyncClient
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Return the current local charging permission."""
+        return httpx.Response(200, json={"id_tag": "DEMO", "active": active, "version": 1})
+
+    def client_factory(**kwargs: Any) -> httpx.AsyncClient:
+        """Route both gateway paths to the controlled service response."""
+        return original(transport=httpx.MockTransport(handle), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+    assert asyncio.run(authorize_tag(id_tag="DEMO")) is active
+    assert asyncio.run(get_charging_tag(id_tag="DEMO")).active is active
+
+
+@pytest.mark.parametrize("status", [200, 302, 500])
+def test_invalid_tag_response_is_rejected_at_both_boundaries(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    """Malformed success and upstream errors never become authorization decisions."""
+    original: type[httpx.AsyncClient] = httpx.AsyncClient
+
+    def client_factory(**kwargs: Any) -> httpx.AsyncClient:
+        """Return invalid or unsuccessful upstream data."""
+        return original(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(status, content=b"invalid")
+            ),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+    with pytest.raises(InternalError):
+        asyncio.run(authorize_tag(id_tag="DEMO"))
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(get_charging_tag(id_tag="DEMO"))
+    assert exc.value.status_code == 502
+
+
 def test_meter_value_rejects_non_string_when_called_directly(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

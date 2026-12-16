@@ -7,7 +7,12 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import TypeAdapter, ValidationError
 
-from app.sessions.client import SESSION_REQUEST_TIMEOUT_SECONDS, SESSION_SERVICE_URL
+from app.sessions.client import (
+    SESSION_REQUEST_TIMEOUT_SECONDS,
+    SESSION_SERVICE_URL,
+    is_expected_not_found,
+    parse_charging_tag_response,
+)
 from app.sessions.models import ChargingTag, ChargingTagView, SessionObservation
 from common.limits import OCPP_ID_TAG_MAX_LENGTH, POSTGRES_INTEGER_MAX
 
@@ -53,22 +58,13 @@ async def get_charging_tag(
             )
     except httpx.RequestError as exc:
         raise HTTPException(status_code=503, detail="session service unavailable") from exc
-    if response.status_code == 404:
-        try:
-            body: object = response.json()
-        except ValueError as exc:
-            raise HTTPException(status_code=502, detail="session service failed") from exc
-        if isinstance(body, dict) and body.get("detail") == "charging tag not found":
-            raise HTTPException(status_code=404, detail="charging tag not found")
-        raise HTTPException(status_code=502, detail="session service failed")
-    if response.is_error:
-        raise HTTPException(status_code=502, detail="session service failed")
     try:
-        return ChargingTagView.model_validate_json(json_data=response.content)
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=502, detail="session service returned invalid data"
-        ) from exc
+        tag: ChargingTagView | None = parse_charging_tag_response(response=response)
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if tag is None:
+        raise HTTPException(status_code=404, detail="charging tag not found")
+    return tag
 
 
 @router.get(path="/sessions/{transaction_id}", response_model=SessionObservation)
@@ -81,7 +77,7 @@ async def get_session(transaction_id: int) -> SessionObservation:
             response: httpx.Response = await client.get(url=f"/sessions/{transaction_id}")
     except httpx.RequestError as exc:
         raise HTTPException(status_code=503, detail="session service unavailable") from exc
-    if response.status_code == 404:
+    if is_expected_not_found(response=response, detail="session not found"):
         raise HTTPException(status_code=404, detail="session not found")
     if not response.is_success:
         raise HTTPException(status_code=502, detail="session service failed")
