@@ -1,6 +1,6 @@
 """Operator endpoints that proxy authoritative session views."""
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
@@ -66,8 +66,8 @@ async def get_charging_tag(
         ) from exc
 
 
-@router.get(path="/sessions/{transaction_id}")
-async def get_session(transaction_id: int) -> dict[str, Any]:
+@router.get(path="/sessions/{transaction_id}", response_model=SessionObservation)
+async def get_session(transaction_id: int) -> SessionObservation:
     """Proxy the authoritative session view to an operator."""
     try:
         async with httpx.AsyncClient(base_url=SESSION_SERVICE_URL, timeout=5.0) as client:
@@ -76,10 +76,17 @@ async def get_session(transaction_id: int) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail="session service unavailable") from exc
     if response.status_code == 404:
         raise HTTPException(status_code=404, detail="session not found")
-    if response.is_error:
+    if not response.is_success:
         raise HTTPException(status_code=502, detail="session service failed")
-    body: dict[str, Any] = response.json()
-    return body
+    try:
+        session: SessionObservation = SessionObservation.model_validate_json(response.content)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=502, detail="session service returned invalid data"
+        ) from exc
+    if session.transaction_id != transaction_id:
+        raise HTTPException(status_code=502, detail="session service returned invalid data")
+    return session
 
 
 @router.get(path="/stations/{station_id}/sessions", response_model=list[SessionObservation])
