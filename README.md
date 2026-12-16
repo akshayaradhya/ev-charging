@@ -1,25 +1,126 @@
-# EV charging platform
+# EV Charging Platform
 
-A Python backend for a small simulated charging-station fleet. An operator can register a station, connect a simulated charger, inspect its last-known status, complete a charging session and query both the authoritative session and a derived station activity history.
+A Python backend for registering charging stations and recording charging sessions from simulated chargers. Chargers connect over WebSocket using the OCPP communication protocol to report connector status, meter readings, charging session starts and charging session stops. An HTTP API exposes charging station state, charging session history and activity.
 
-The gateway and station registry exchange OCPP 1.6 JSON with the simulator. A separate session service owns charging-session decisions; station and session events flow through RabbitMQ to an activity service. PostgreSQL stores the registry, session data, outboxes and activity projection. The local stack uses Docker Compose; a separate local kind deployment is documented for Kubernetes exploration.
+## Architecture
 
-This is a portfolio project and local demo. It does not provide production authentication or encryption, independent physical-charger interoperability, a multi-replica gateway, cloud deployment, billing or automatic reconciliation of uncertain charger outcomes. Last-known observations do not guarantee current physical availability.
+- **Gateway** — accepts charger connections and exposes the operator API and charging station registry.
+- **Session service** — records charging sessions, meter readings and local tag authorization decisions.
+- **Activity service** — builds the station history from the events published by the gateway and session service.
 
-## Run the demo
+The services share PostgreSQL database and use RabbitMQ message broker to deliver events. The session service stores the current state of each charging session. When the gateway records a connection change or connector status report, or the session service records the start or completion of a charging session, it writes an event to its database outbox in the same transaction.
 
-Prerequisites: Docker and Docker Compose, access to the Docker daemon, and the ability to pull images and Python packages. The gateway binds to localhost port 8000; the activity API binds to localhost port 8002. Credentials and unencrypted traffic are for local use only.
+A publisher process for each service reads its outbox and sends events through RabbitMQ. The activity consumer processes those events into the activity view, which is available through the activity API. Because processing is asynchronous, the activity view may not immediately reflect the latest session state.
+
+```mermaid
+flowchart LR
+    Operator -->|HTTP| Gateway[Gateway and station registry]
+    Simulator[Charger simulator] -->|OCPP 1.6 over WebSocket| Gateway
+    Gateway -->|HTTP| Session[Session service]
+    Gateway -->|station data and outbox| DB[(PostgreSQL)]
+    Session -->|sessions and outbox| DB
+    DB --> Publishers[Station and session publishers]
+    Publishers -->|AMQP| Broker[RabbitMQ]
+    Broker --> Consumer[Activity consumer]
+    Consumer -->|activity projection| DB
+    Gateway -->|HTTP query| Activity[Activity API]
+    Activity --> DB
+```
+
+## Overview
+
+### Register a station
+
+```mermaid
+sequenceDiagram
+    participant O as Operator
+    participant G as Gateway
+    participant D as PostgreSQL
+    O->>G: Register station and connectors
+    G->>D: Store registration
+    G-->>O: Station ID
+```
+
+The operator registers an OCPP identity and one or more connector numbers through the HTTP API. The gateway stores the registration and returns a platform station ID.
+
+### Connect and report status
+
+```mermaid
+sequenceDiagram
+    participant C as Charger simulator
+    participant G as Gateway
+    participant D as PostgreSQL
+    C->>G: Connect and boot
+    G->>D: Record connection and boot
+    C->>G: Report connector status
+    G->>D: Store status and outbox event
+```
+
+The simulator connects with a registered identity, sends a boot notification and reports connector status. The gateway records the connection observation and the last reported status; a status report does not guarantee current physical availability.
+
+### Record a charging session
+
+```mermaid
+sequenceDiagram
+    participant C as Charger simulator
+    participant G as Gateway
+    participant S as Session service
+    C->>G: Authorize identifier
+    G->>S: Check local tag permission
+    S-->>G: Current tag state
+    G-->>C: Authorization response
+    C->>G: Start transaction
+    G->>S: Record start and tag decision
+    S-->>G: Transaction ID and decision
+    G-->>C: Start response
+    C->>G: Meter readings and stop
+    G->>S: Record readings and completion
+```
+
+Before starting, the simulator checks its charging identifier; the session service checks it again when it records the reported start. The simulator then sends meter readings and a stop, and the session service stores the completed session and its energy consumption.
+
+### Inspect station activity
+
+```mermaid
+sequenceDiagram
+    participant O as Operator
+    participant G as Gateway
+    participant S as Session service
+    participant A as Activity API
+    participant D as PostgreSQL
+    O->>G: Request a view
+    alt Station observation
+        G->>D: Query station state
+    else Session history
+        G->>S: Query sessions
+    else Activity history
+        G->>A: Query activity
+    end
+    G-->>O: Return requested view
+```
+
+The operator can query the station's last-known observations, authoritative session history and activity through the gateway. Activity is built asynchronously from station and session events and can lag behind the source state.
+
+## Getting started
+
+Prerequisites: Docker and Docker Compose, access to the Docker daemon, `curl`, and the ability to pull images and Python packages. The gateway binds to localhost port 8000; the activity API binds to localhost port 8002. Credentials and unencrypted traffic are for local use only. Initial image builds and downloads can take several minutes.
 
 For a fresh checkout and database:
 
 ```sh
 docker compose up --build -d
+until curl -fsS http://localhost:8000/health/ready >/dev/null 2>&1; do sleep 2; done
+```
+
+If the readiness check keeps waiting, press Ctrl+C and inspect `docker compose ps` and `docker compose logs app session`. Once the gateway is ready, register a station and its connector:
+
+```sh
 curl -sS -X POST http://localhost:8000/stations \
   -H 'Content-Type: application/json' \
   -d '{"ocpp_identity":"demo-1","connectors":[1]}'
 ```
 
-Save the returned station `id`. OCPP identities must be unique; choose a new identity or reuse an existing registration if repeating the demo. If you have a database from an earlier version, follow the upgrade steps in [migrations](docs/migrations.md): the current baseline cannot upgrade all historical schemas.
+Save the returned station `id`. OCPP identities must be unique; if repeating the demo, choose a new identity in the registration command and use the same identity in the simulator command below, or reuse an existing registration with no active session. If you have a database from an earlier version, read [migrations](docs/migrations.md): the current baseline cannot upgrade all historical schemas.
 
 Register the simulator's local charging identifier before starting a session:
 
@@ -50,41 +151,43 @@ curl -sS http://localhost:8000/stations/REPLACE_WITH_STATION_ID/activity
 
 The authoritative session reports `energy_wh: 3500`. The activity view asynchronously records connection observations, charger-reported connector status, and session start and completion. It may be incomplete until events are processed and is not an authoritative current-state query. When the simulator disconnects, the last reported connector status remains visible. Interactive API schemas are at `http://localhost:8000/docs` and `http://localhost:8002/docs`.
 
-## Investigate an interrupted session
+## Try an interruption
 
-Register a station with a new OCPP identity, then run the simulator with that identity:
-
-```sh
-docker compose run --rm app python -m app.simulator --ocpp-identity REPLACE_WITH_IDENTITY --session --disconnect-after-start
-```
-
-The simulator prints the accepted transaction ID and closes its connection without sending a stop. Use `GET /stations` to discover the station, then use the station, session-history and activity queries above. Once the disconnect and asynchronous events have been processed, the station is `disconnected`, its session remains `active`, and the activity includes the start and disconnect. The last charger-reported connector status may still be `Available`; it is not a live availability guarantee. This controlled disconnect does not establish what happened to a physical charger or resolve an uncertain session.
-
-To demonstrate a different case, where the charger received its transaction ID before going offline and later reports a reading and stop, register a new identity and run:
+Register a separate station for the interruption so its unresolved session does not prevent the normal demo from running again. For a fresh database:
 
 ```sh
-docker compose run --rm app python -m app.simulator --ocpp-identity REPLACE_WITH_IDENTITY --session --reconnect-after-offline --hold 0
+curl -sS -X POST http://localhost:8000/stations \
+  -H 'Content-Type: application/json' \
+  -d '{"ocpp_identity":"demo-interrupted-1","connectors":[1]}'
 ```
 
-The simulator prints the transaction ID while disconnected, records a reading halfway through a two-second outage and stops at its end, then reconnects and sends both reports. Query the session during the pause to see it remain active, and again after completion to see the 3,500 Wh result. `--offline-seconds` changes the outage duration. The buffer exists only in the simulator's memory, and failed message delivery or a lost response is not automatically retried; see [session design](docs/session-slice.md) for the limits.
-
-### Investigate a lost start response
-
-The following isolated test demonstrates a different failure: a test proxy receives a successful `StartTransaction` response and drops it before the charger sees it. The charger does not learn the transaction ID, although the session is committed. The test uses a disposable schema in the test database, not the demo database:
+Save this station's `id`. If repeating the interruption example, register a new identity and use that same identity in the simulator command. Run:
 
 ```sh
-docker compose run --build --rm test pytest -q tests/test_lost_response.py
+docker compose run --rm app python -m app.simulator --ocpp-identity demo-interrupted-1 --session --disconnect-after-start
 ```
 
-For a real investigation, find the station with `GET /stations`, then use its ID to query `GET /stations/REPLACE_WITH_STATION_ID/sessions?state=active`. Compare the candidate session's connector, device-reported start time and starting meter with independent charger records. Query `GET /sessions/REPLACE_WITH_TRANSACTION_ID` for its details, and inspect station connection state and activity for supporting observations. Activity can lag and a disconnect does not establish that charging stopped.
+The simulator prints the accepted transaction ID and closes its connection without sending a stop. Substitute the interrupted station's UUID into these queries:
 
-These fields can help identify a candidate; they do not prove that it is the same physical attempt. The session stores the start authorization decision, not the identifier itself. A repeated start currently receives an error while the original session is active and does not recover the lost response. There is no manual resolution endpoint or automatic reconciliation; leave the session active unless a valid stop report is received. A completed or missing session in a query also does not establish a physical outcome without independent evidence.
+```sh
+curl -sS http://localhost:8000/stations/REPLACE_WITH_STATION_ID
+curl -sS 'http://localhost:8000/stations/REPLACE_WITH_STATION_ID/sessions?state=active'
+curl -sS http://localhost:8000/stations/REPLACE_WITH_STATION_ID/activity
+```
 
-`GET /stations` returns up to 50 stations by default (maximum 100), ordered by platform UUID. When `next_after` is not null, pass it as `after_id` to get the next page. The listing is not a snapshot, including across pages; observations can change while it is read, and concurrent registrations with UUIDs before the cursor may be missed. Activity and session history are separately queried, and activity can lag. Session history returns up to 100 entries ordered by descending transaction ID; filter with `state=active` or `state=completed`. To continue, pass the last returned transaction ID as `before_transaction_id`; an empty page ends the walk. Activity is limited to 100 recent entries without pagination. An empty activity list does not establish that a station exists; use the station lookup for that. The activity route returns HTTP 503 if the activity service cannot be reached and 502 if it fails or returns invalid data.
+Once the disconnect and asynchronous events have been processed, the station is `disconnected`, its session remains `active`, and the activity includes the start and disconnect. The last charger-reported connector status may still be `Available`; it is not a live availability guarantee. This controlled disconnect does not establish what happened to a physical charger or resolve an uncertain session.
 
-## Verify and stop
+For the offline reconnect and lost-response scenarios, see [local operations](docs/operations.md).
 
-Run the test suite against the separate test PostgreSQL database and RabbitMQ broker:
+## Current scope
+
+The platform is intended for local use with simulated chargers. It implements a subset of OCPP 1.6; interoperability with independent chargers has not been verified. The APIs and charger connections do not provide production authentication or transport encryption, and the gateway supports one process. Services share a database but use separate local roles for their service-owned tables.
+
+Tag authorization is simulated. A disconnect or lost response can leave a session unresolved; the platform does not automatically reconcile the physical outcome. A last-known station observation is not a guarantee of physical availability.
+
+## Tests and cleanup
+
+Tests cover session persistence, internal retries, event processing and selected interruption scenarios. Run them against the separate test PostgreSQL database and RabbitMQ broker:
 
 ```sh
 docker compose run --build --rm test
@@ -100,14 +203,10 @@ docker compose run --build --rm test sh -c 'ruff check app session_service activ
 
 ## Documentation
 
-| If you want to… | Read |
-| --- | --- |
-| Understand product scope, components, ownership and message flows | [Current architecture](docs/architecture.md) |
-| Run, inspect and troubleshoot the local demo | [Local operations](docs/operations.md) |
-| Deploy and exercise the local Kubernetes demo | [Local Kubernetes](docs/kubernetes-local.md) |
-| Follow the code from HTTP and OCPP to persistence | [Code walkthrough](docs/code-walkthrough.md) |
-| Understand station identity, connection observations and protocol scope | [Station and protocol decisions](docs/first-slice.md) |
-| Understand session rules, retries and uncertain outcomes | [Session design](docs/session-slice.md) |
-| Understand event delivery, the activity view and its limits | [Station activity](docs/session-activity.md) |
-| Understand schema versions and compatibility | [Database migrations](docs/migrations.md) |
-| Review the original proposals and longer-term roadmap | [Historical architecture checkpoint](docs/architecture-checkpoint.md) |
+- [Architecture](docs/architecture.md) — services, data ownership and message flows.
+- [Session design](docs/session-slice.md) — session rules, retries and uncertain outcomes.
+- [Station activity](docs/session-activity.md) — events, delivery and projection behavior.
+- [Local operations](docs/operations.md) — inspection, troubleshooting and additional scenarios.
+- [Code walkthrough](docs/code-walkthrough.md) — follow the application from protocol and HTTP to persistence.
+- [Local Kubernetes](docs/kubernetes-local.md) — optional deployment walkthrough.
+- [Database migrations](docs/migrations.md) — schema versions and compatibility.
