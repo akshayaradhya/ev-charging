@@ -15,6 +15,24 @@ from app.sessions.api import get_session
 from app.sessions.client import session_request
 
 
+def session_response(station_id: UUID, transaction_id: int) -> dict[str, Any]:
+    """Build an active session response that tests can adjust for an operation."""
+    return {
+        "id": str(uuid4()),
+        "transaction_id": transaction_id,
+        "station_id": str(station_id),
+        "connector_id": 1,
+        "state": "active",
+        "authorization_status": "accepted",
+        "started_at": "2026-01-01T00:00:00Z",
+        "meter_start_wh": 0,
+        "stopped_at": None,
+        "meter_stop_wh": None,
+        "energy_wh": None,
+        "readings": [],
+    }
+
+
 @pytest.mark.parametrize("content", [b"not json", b"[]", b"{}"])
 def test_session_lookup_rejects_invalid_upstream_data(
     monkeypatch: pytest.MonkeyPatch, content: bytes
@@ -37,20 +55,7 @@ def test_session_lookup_rejects_invalid_upstream_data(
 
 def test_session_lookup_checks_transaction_identity(monkeypatch: pytest.MonkeyPatch) -> None:
     """A well-formed session for a different transaction is not returned."""
-    body: dict[str, Any] = {
-        "id": str(uuid4()),
-        "transaction_id": 2,
-        "station_id": str(uuid4()),
-        "connector_id": 1,
-        "state": "active",
-        "authorization_status": "accepted",
-        "started_at": "2026-01-01T00:00:00Z",
-        "meter_start_wh": 0,
-        "stopped_at": None,
-        "meter_stop_wh": None,
-        "energy_wh": None,
-        "readings": [],
-    }
+    body: dict[str, Any] = session_response(station_id=uuid4(), transaction_id=2)
     original: type[httpx.AsyncClient] = httpx.AsyncClient
 
     def client_factory(**kwargs: Any) -> httpx.AsyncClient:
@@ -109,28 +114,21 @@ def test_ocpp_mutations_do_not_acknowledge_invalid_responses(
             return httpx.Response(200, content=b"not json")
         if bad_response == "empty":
             return httpx.Response(200, json={})
-        body: dict[str, Any] = {
-            "id": str(uuid4()),
-            "transaction_id": 7 if operation == "start" else 8,
-            "station_id": str(station_id),
-            "connector_id": 1,
-            "state": "completed" if operation == "stop" else "active",
-            "authorization_status": "accepted",
-            "started_at": "2026-01-01T00:00:00Z",
-            "meter_start_wh": 0,
-            "stopped_at": "2026-01-01T00:00:00Z" if operation == "stop" else None,
-            "meter_stop_wh": 1 if operation == "stop" else None,
-            "energy_wh": 1 if operation == "stop" else None,
-            "readings": [
+        body: dict[str, Any] = session_response(
+            station_id=station_id, transaction_id=7 if operation == "start" else 8
+        )
+        if operation == "stop":
+            body.update(
+                state="completed", stopped_at="2026-01-01T00:00:00Z", meter_stop_wh=1, energy_wh=1
+            )
+        elif operation == "readings":
+            body["readings"] = [
                 {
                     "observed_at": "2026-01-01T00:00:00Z",
                     "received_at": "2026-01-01T00:00:00Z",
                     "energy_wh": 1,
                 }
             ]
-            if operation == "readings"
-            else [],
-        }
         if bad_response == "wrong_transaction":
             # Start has no known transaction yet: a boolean is not a valid transaction ID.
             body["transaction_id"] = True if operation == "start" else 9
@@ -196,7 +194,11 @@ def test_rejection_after_uncertain_attempt_remains_unknown(monkeypatch: pytest.M
     with pytest.raises(InternalError):
         asyncio.run(
             session_request(
-                method="POST", path="/sessions", payload={}, station_id=station_id, state="active"
+                method="POST",
+                path="/sessions",
+                payload={},
+                station_id=station_id,
+                operation="start",
             )
         )
 
@@ -212,23 +214,7 @@ def test_invalid_response_can_be_recovered_with_same_key(monkeypatch: pytest.Mon
         keys.append(request.headers["Idempotency-Key"])
         if len(keys) == 1:
             return httpx.Response(200, content=b"invalid")
-        return httpx.Response(
-            201,
-            json={
-                "id": str(uuid4()),
-                "transaction_id": 3,
-                "station_id": str(station_id),
-                "connector_id": 1,
-                "state": "active",
-                "authorization_status": "accepted",
-                "started_at": "2026-01-01T00:00:00Z",
-                "meter_start_wh": 0,
-                "stopped_at": None,
-                "meter_stop_wh": None,
-                "energy_wh": None,
-                "readings": [],
-            },
-        )
+        return httpx.Response(201, json=session_response(station_id=station_id, transaction_id=3))
 
     def client_factory(**kwargs: Any) -> httpx.AsyncClient:
         """Route calls through the controlled transport."""
@@ -242,7 +228,7 @@ def test_invalid_response_can_be_recovered_with_same_key(monkeypatch: pytest.Mon
             payload={"started_at": "2026-01-01T00:00:00Z", "meter_start_wh": 0},
             station_id=station_id,
             connector_id=1,
-            state="active",
+            operation="start",
         )
     )
     assert result.transaction_id == 3
@@ -263,6 +249,6 @@ def test_first_rejection_is_still_reported_as_rejected(monkeypatch: pytest.Monke
     with pytest.raises(PropertyConstraintViolationError):
         asyncio.run(
             session_request(
-                method="POST", path="/sessions", payload={}, station_id=uuid4(), state="active"
+                method="POST", path="/sessions", payload={}, station_id=uuid4(), operation="start"
             )
         )

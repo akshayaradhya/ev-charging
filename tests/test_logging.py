@@ -71,7 +71,7 @@ def test_retry_logs_share_operation_id_without_exposing_request(
                 },
                 station_id=station_id,
                 connector_id=1,
-                state="active",
+                operation="start",
             )
         )
     finally:
