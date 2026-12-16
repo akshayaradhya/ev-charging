@@ -43,6 +43,16 @@ Find `station.disconnected` by station UUID, and `session.request_succeeded` by 
 
 An operation ID identifies one gateway call and its internal retries, not a physical action or a charger retry after a reconnect. Event IDs identify individual outbox events across redeliveries. Application events do not include raw OCPP messages, request payloads, connection URLs, credentials or charger-supplied identities; exception messages and stack traces are omitted from these events. Verbose protocol, HTTP client and server access logging is suppressed at INFO, but third-party warnings and external infrastructure logs have their own formats and data policies. These logs are local diagnostic output, not a durable audit trail or a replacement for monitoring.
 
+## Inspect invalid activity events
+
+The consumer logs `activity.invalid_event_quarantined` after the broker confirms a copy of an invalid event. Check the quarantine queue's message count with:
+
+```sh
+docker compose exec rabbitmq rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged
+```
+
+The queue is named `session_activity_invalid_v1`. Its message bodies can be investigated with an AMQP client. Quarantined events are absent from the activity view. Inspecting or consuming queue messages can change or remove them, depending on the client and acknowledgement settings.
+
 ## Tests and cleanup
 
 Run `docker compose run --build --rm test` for tests or use the complete Ruff, formatting, mypy and pytest command in the [README](../README.md). The test profile uses a separate temporary PostgreSQL container and a separate broker; do not point the test service at demo data. The test suite exercises broker redelivery and consumer restart, but does not verify broker restart or loss of broker storage.

@@ -6,6 +6,7 @@ from typing import Any
 import pika
 
 QUEUE: str = "session_activity_v1"
+QUARANTINE_QUEUE: str = "session_activity_invalid_v1"
 
 
 def connect_broker() -> Any:

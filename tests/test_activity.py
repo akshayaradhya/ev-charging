@@ -9,15 +9,99 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from activity_service.api import activity
+from activity_service.consumer import consume
 from activity_service.main import app
 from activity_service.repository import record_activity
-from common.broker import QUEUE, connect_broker, declare_queue
+from common.broker import QUARANTINE_QUEUE, QUEUE, connect_broker, declare_queue
 from common.db import connect
 from common.events import SessionEvent
 from migrations.runner import migrate
 from session_service.models import StartSession, StopSession
 from session_service.publisher import publish_one
 from session_service.service import start, stop
+
+
+def test_invalid_event_is_quarantined_and_next_event_is_processed(isolated_database: str) -> None:
+    """Preserve invalid bytes and continue processing subsequent valid events."""
+    import time
+
+    import pika
+
+    migrate(service="activity")
+    station_id: UUID = uuid4()
+    event: dict[str, Any] = {
+        "event_id": str(uuid4()),
+        "event_type": "station.connected",
+        "station_id": str(station_id),
+        "occurred_at": datetime.now(UTC).isoformat(),
+        "source": "station-gateway",
+        "version": 1,
+    }
+    connection: Any = connect_broker()
+    try:
+        channel: Any = connection.channel()
+        declare_queue(channel=channel)
+        channel.queue_declare(queue=QUARANTINE_QUEUE, durable=True)
+        channel.queue_purge(queue=QUEUE)
+        channel.queue_purge(queue=QUARANTINE_QUEUE)
+        channel.confirm_delivery()
+        channel.basic_publish(
+            exchange="",
+            routing_key=QUEUE,
+            body=b"not json",
+            properties=pika.BasicProperties(message_id="invalid", expiration="1000"),
+            mandatory=True,
+        )
+        import json
+
+        channel.basic_publish(
+            exchange="",
+            routing_key=QUEUE,
+            body=json.dumps(event).encode(),
+            properties=pika.BasicProperties(delivery_mode=2),
+            mandatory=True,
+        )
+        for _ in range(2):
+            method: Any
+            properties: Any
+            body: bytes
+            method, properties, body = channel.basic_get(queue=QUEUE, auto_ack=False)
+            assert method is not None
+            consume(channel=channel, method=method, properties=properties, body=body)
+        assert len(activity(station_id=station_id)) == 1
+        time.sleep(1.1)
+        method, properties, body = channel.basic_get(queue=QUARANTINE_QUEUE, auto_ack=False)
+        assert method is not None and body == b"not json"
+        assert properties.message_id == "invalid" and properties.delivery_mode == 2
+        assert properties.expiration is None
+        channel.basic_ack(delivery_tag=method.delivery_tag)
+        assert channel.basic_get(queue=QUEUE, auto_ack=False)[0] is None
+    finally:
+        connection.close()
+
+
+def test_quarantine_failure_does_not_acknowledge_invalid_event() -> None:
+    """Leave the original delivery outstanding when quarantine publication fails."""
+    from types import SimpleNamespace
+
+    import pika
+
+    class FailingChannel:
+        """Model a rejected or unconfirmed quarantine publication."""
+
+        def basic_publish(self, **kwargs: Any) -> None:
+            raise RuntimeError("publication failed")
+
+        def basic_ack(self, delivery_tag: int) -> None:
+            pytest.fail("Original event was acknowledged")
+
+    with pytest.raises(RuntimeError, match="publication failed"):
+        consume(
+            channel=FailingChannel(),
+            method=SimpleNamespace(delivery_tag=1),
+            properties=pika.BasicProperties(),
+            body=b"invalid",
+        )
 
 
 def test_delivery_recovery_and_deduplication(isolated_database: str) -> None:
