@@ -19,7 +19,7 @@ curl -sS -X POST http://localhost:8000/stations \
   -d '{"ocpp_identity":"demo-1","connectors":[1]}'
 ```
 
-Save the returned station `id`. OCPP identities must be unique; choose a new identity or reuse an existing registration if repeating the demo. If you have a database from an earlier version, read [migrations](docs/migrations.md): the current baseline cannot upgrade all historical schemas.
+Save the returned station `id`. OCPP identities must be unique; choose a new identity or reuse an existing registration if repeating the demo. If you have a database from an earlier version, follow the upgrade steps in [migrations](docs/migrations.md): the current baseline cannot upgrade all historical schemas.
 
 Register the simulator's local charging identifier before starting a session:
 

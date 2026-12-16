@@ -1,0 +1,23 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: database-ownership
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+      - name: database-setup
+        image: ev-charging-platform:local
+        imagePullPolicy: IfNotPresent
+        command: ["python", "-m", "migrations.bootstrap", "--rotate-passwords"]
+        env:
+        - name: DATABASE_URL
+          value: postgresql://charging:local-only@db:5432/charging
+        - name: STATION_DATABASE_PASSWORD
+          value: station-demo-password
+        - name: SESSION_DATABASE_PASSWORD
+          value: session-demo-password
+        - name: ACTIVITY_DATABASE_PASSWORD
+          value: activity-demo-password

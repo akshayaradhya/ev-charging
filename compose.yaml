@@ -24,13 +24,27 @@ services:
       retries: 30
     volumes:
       - pgdata:/var/lib/postgresql/data
-  app:
+  database-setup:
     build: .
     environment:
       DATABASE_URL: postgresql://charging:local-only@db:5432/charging
+      STATION_DATABASE_PASSWORD: station-demo-password
+      SESSION_DATABASE_PASSWORD: session-demo-password
+      ACTIVITY_DATABASE_PASSWORD: activity-demo-password
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["python", "-m", "migrations.bootstrap"]
+    restart: "no"
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://charging_station:station-demo-password@db:5432/charging
       SESSION_SERVICE_URL: http://session:8001
       ACTIVITY_SERVICE_URL: http://activity:8002
     depends_on:
+      database-setup:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       session:
@@ -40,8 +54,10 @@ services:
   session:
     build: .
     environment:
-      DATABASE_URL: postgresql://charging:local-only@db:5432/charging
+      DATABASE_URL: postgresql://charging_session:session-demo-password@db:5432/charging
     depends_on:
+      database-setup:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
     command: ["uvicorn", "session_service.main:app", "--host", "0.0.0.0", "--port", "8001"]
@@ -53,7 +69,7 @@ services:
   publisher:
     build: .
     environment:
-      DATABASE_URL: postgresql://charging:local-only@db:5432/charging
+      DATABASE_URL: postgresql://charging_session:session-demo-password@db:5432/charging
       AMQP_URL: amqp://charging:local-only@rabbitmq:5672/%2F
     depends_on:
       session:
@@ -64,7 +80,7 @@ services:
   station-publisher:
     build: .
     environment:
-      DATABASE_URL: postgresql://charging:local-only@db:5432/charging
+      DATABASE_URL: postgresql://charging_station:station-demo-password@db:5432/charging
       AMQP_URL: amqp://charging:local-only@rabbitmq:5672/%2F
     depends_on:
       app:
@@ -75,8 +91,10 @@ services:
   activity:
     build: .
     environment:
-      DATABASE_URL: postgresql://charging:local-only@db:5432/charging
+      DATABASE_URL: postgresql://charging_activity:activity-demo-password@db:5432/charging
     depends_on:
+      database-setup:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
     command: ["uvicorn", "activity_service.main:app", "--host", "0.0.0.0", "--port", "8002"]
@@ -85,9 +103,11 @@ services:
   activity-consumer:
     build: .
     environment:
-      DATABASE_URL: postgresql://charging:local-only@db:5432/charging
+      DATABASE_URL: postgresql://charging_activity:activity-demo-password@db:5432/charging
       AMQP_URL: amqp://charging:local-only@rabbitmq:5672/%2F
     depends_on:
+      database-setup:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       rabbitmq:

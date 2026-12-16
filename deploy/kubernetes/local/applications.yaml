@@ -49,6 +49,9 @@ spec:
             port: 8000
           periodSeconds: 5
           timeoutSeconds: 3
+        env:
+        - name: DATABASE_URL
+          value: postgresql://charging_station:station-demo-password@db:5432/charging
         envFrom:
         - configMapRef:
             name: local-settings
@@ -100,6 +103,9 @@ spec:
             port: 8001
           periodSeconds: 5
           timeoutSeconds: 3
+        env:
+        - name: DATABASE_URL
+          value: postgresql://charging_session:session-demo-password@db:5432/charging
         envFrom:
         - configMapRef:
             name: local-settings
@@ -152,6 +158,9 @@ spec:
             port: 8002
           periodSeconds: 5
           timeoutSeconds: 3
+        env:
+        - name: DATABASE_URL
+          value: postgresql://charging_activity:activity-demo-password@db:5432/charging
         envFrom:
         - configMapRef:
             name: local-settings
@@ -181,6 +190,9 @@ spec:
         - python
         - -m
         - session_service.publisher
+        env:
+        - name: DATABASE_URL
+          value: postgresql://charging_session:session-demo-password@db:5432/charging
         envFrom:
         - configMapRef:
             name: local-settings
@@ -210,6 +222,9 @@ spec:
         - python
         - -m
         - app.stations.publisher
+        env:
+        - name: DATABASE_URL
+          value: postgresql://charging_station:station-demo-password@db:5432/charging
         envFrom:
         - configMapRef:
             name: local-settings
@@ -239,6 +254,9 @@ spec:
         - python
         - -m
         - activity_service.consumer
+        env:
+        - name: DATABASE_URL
+          value: postgresql://charging_activity:activity-demo-password@db:5432/charging
         envFrom:
         - configMapRef:
             name: local-settings
