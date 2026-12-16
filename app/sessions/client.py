@@ -48,12 +48,77 @@ async def authorize_tag(id_tag: str) -> bool:
     return tag.active
 
 
+def validate_start_response(result: SessionObservation, payload: dict[str, Any]) -> None:
+    """Check the reported start and its authorization decision."""
+    if (
+        result.authorization_status == "not_checked"
+        or result.started_at != TIMESTAMP.validate_python(payload["started_at"])
+        or result.meter_start_wh != payload["meter_start_wh"]
+    ):
+        raise ValueError("session start does not match the request")
+
+
+def validate_readings_response(result: SessionObservation, payload: dict[str, Any]) -> None:
+    """Check that the reported batch was appended in order."""
+    expected: list[dict[str, Any]] = payload["readings"]
+    readings: list[tuple[datetime, int]] = [
+        (reading.observed_at, reading.energy_wh) for reading in result.readings
+    ]
+    # The requested batch follows any earlier readings in the response.
+    if not expected or readings[-len(expected) :] != [
+        (TIMESTAMP.validate_python(reading["observed_at"]), reading["energy_wh"])
+        for reading in expected
+    ]:
+        raise ValueError("session readings do not match the request")
+
+
+def validate_stop_response(result: SessionObservation, payload: dict[str, Any]) -> None:
+    """Check the reported stop and calculated energy."""
+    if (
+        result.stopped_at != TIMESTAMP.validate_python(payload["stopped_at"])
+        or result.meter_stop_wh != payload["meter_stop_wh"]
+        or result.meter_stop_wh is None
+        or result.energy_wh != result.meter_stop_wh - result.meter_start_wh
+    ):
+        raise ValueError("session stop does not match the request")
+
+
+def validate_session_response(
+    response: httpx.Response,
+    operation: Literal["start", "readings", "stop"],
+    payload: dict[str, Any],
+    station_id: UUID,
+    transaction_id: int | None,
+    connector_id: int | None,
+) -> SessionObservation:
+    """Validate the session snapshot and its relationship to the reported operation."""
+    result: SessionObservation = SessionObservation.model_validate_json(response.content)
+    expected_state: Literal["active", "completed"] = (
+        "completed" if operation == "stop" else "active"
+    )
+    if (
+        not response.is_success
+        or result.station_id != station_id
+        or result.state != expected_state
+        or (transaction_id is not None and result.transaction_id != transaction_id)
+        or (connector_id is not None and result.connector_id != connector_id)
+    ):
+        raise ValueError("session response does not match the request")
+    if operation == "start":
+        validate_start_response(result=result, payload=payload)
+    elif operation == "readings":
+        validate_readings_response(result=result, payload=payload)
+    else:
+        validate_stop_response(result=result, payload=payload)
+    return result
+
+
 async def session_request(
     method: str,
     path: str,
     payload: dict[str, Any],
     station_id: UUID,
-    state: Literal["active", "completed"],
+    operation: Literal["start", "readings", "stop"],
     transaction_id: int | None = None,
     connector_id: int | None = None,
 ) -> SessionObservation:
@@ -105,43 +170,14 @@ async def session_request(
                 )
                 raise PropertyConstraintViolationError(description="session request rejected")
             try:
-                result: SessionObservation = SessionObservation.model_validate_json(
-                    response.content
+                result: SessionObservation = validate_session_response(
+                    response=response,
+                    operation=operation,
+                    payload=payload,
+                    station_id=station_id,
+                    transaction_id=transaction_id,
+                    connector_id=connector_id,
                 )
-                if (
-                    not response.is_success
-                    or result.station_id != station_id
-                    or result.state != state
-                    or (transaction_id is not None and result.transaction_id != transaction_id)
-                    or (connector_id is not None and result.connector_id != connector_id)
-                    or (transaction_id is None and result.authorization_status == "not_checked")
-                ):
-                    raise ValueError("session response does not match the request")
-                if transaction_id is None:
-                    if (
-                        result.started_at != TIMESTAMP.validate_python(payload["started_at"])
-                        or result.meter_start_wh != payload["meter_start_wh"]
-                    ):
-                        raise ValueError("session start does not match the request")
-                elif state == "completed":
-                    if (
-                        result.stopped_at != TIMESTAMP.validate_python(payload["stopped_at"])
-                        or result.meter_stop_wh != payload["meter_stop_wh"]
-                        or result.meter_stop_wh is None
-                        or result.energy_wh != result.meter_stop_wh - result.meter_start_wh
-                    ):
-                        raise ValueError("session stop does not match the request")
-                else:
-                    expected: list[dict[str, Any]] = payload["readings"]
-                    readings: list[tuple[datetime, int]] = [
-                        (reading.observed_at, reading.energy_wh) for reading in result.readings
-                    ]
-                    # The requested batch follows any earlier readings in the response.
-                    if not expected or readings[-len(expected) :] != [
-                        (TIMESTAMP.validate_python(reading["observed_at"]), reading["energy_wh"])
-                        for reading in expected
-                    ]:
-                        raise ValueError("session readings do not match the request")
             except (ValidationError, ValueError, TypeError, KeyError):
                 uncertain = True
                 log_event(

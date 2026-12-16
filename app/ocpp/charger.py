@@ -120,7 +120,7 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
             },
             station_id=station_id,
             connector_id=connector_id,
-            state="active",
+            operation="start",
         )
         return call_result.StartTransaction(
             transaction_id=result.transaction_id,
@@ -180,7 +180,7 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
             station_id=station_id,
             connector_id=connector_id,
             transaction_id=transaction_id,
-            state="active",
+            operation="readings",
         )
         return call_result.MeterValues()
 
@@ -202,7 +202,7 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
             },
             station_id=station_id,
             transaction_id=transaction_id,
-            state="completed",
+            operation="stop",
         )
         # The stop is a device report, not a new authorization decision.
         return call_result.StopTransaction()
