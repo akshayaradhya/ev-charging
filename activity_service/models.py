@@ -1,4 +1,4 @@
-"""Operator-facing contracts for the session activity projection."""
+"""HTTP response contracts for the session activity projection."""
 
 from datetime import datetime
 from typing import Literal

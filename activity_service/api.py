@@ -1,4 +1,4 @@
-"""Operator-facing endpoints for the session activity projection."""
+"""HTTP endpoints for the session activity projection."""
 
 from uuid import UUID
 

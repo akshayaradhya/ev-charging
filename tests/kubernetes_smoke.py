@@ -14,7 +14,7 @@ BASE: str = "http://app:8000"
 
 
 def request(path: str, data: dict[str, Any] | None = None) -> Any:
-    """Read or submit JSON through the operator API."""
+    """Read or submit JSON through the HTTP API."""
     payload: bytes | None = json.dumps(data).encode() if data is not None else None
     headers: dict[str, str] = {"Content-Type": "application/json"} if data is not None else {}
     with urlopen(Request(url=f"{BASE}{path}", data=payload, headers=headers), timeout=10) as reply:

@@ -1,4 +1,4 @@
-"""Compose the operator-facing session activity service."""
+"""Compose the session activity service."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager

@@ -9,7 +9,7 @@ depends_on: str | None = None
 
 
 def upgrade() -> None:
-    """Store each processed event and its operator-visible fields together."""
+    """Store each processed event and its user-visible fields together."""
     op.execute("""CREATE TABLE session_activity (
         event_id UUID PRIMARY KEY, event_type TEXT NOT NULL, session_id UUID NOT NULL,
         transaction_id INTEGER NOT NULL, station_id UUID NOT NULL, connector_id INTEGER NOT NULL,

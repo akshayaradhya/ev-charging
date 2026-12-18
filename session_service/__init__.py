@@ -1,1 +1,1 @@
-"""Authoritative charging session service for the local demonstration."""
+"""Charging session service for the local demonstration."""

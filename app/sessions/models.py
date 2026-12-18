@@ -1,4 +1,4 @@
-"""Operator-facing contracts for authoritative session history."""
+"""HTTP contracts for charging identifiers and sessions."""
 
 from datetime import datetime
 from typing import Literal
@@ -38,13 +38,13 @@ class ReadingObservation(BaseModel):
 
 
 class SessionObservation(BaseModel):
-    """An authoritative session returned by the session service."""
+    """A session returned by the session service."""
 
     id: UUID = Field(description="Platform session identifier.")
     transaction_id: int = Field(strict=True, gt=0, description="OCPP transaction identifier.")
     station_id: UUID = Field(description="Platform station identifier.")
     connector_id: int = Field(strict=True, gt=0, description="Physical connector number.")
-    state: Literal["active", "completed"] = Field(description="Authoritative session state.")
+    state: Literal["active", "completed"] = Field(description="Session state.")
     authorization_status: Literal["accepted", "invalid", "not_checked"] = Field(
         description="Tag decision at reported start; not_checked denotes a historical session."
     )

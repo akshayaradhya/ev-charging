@@ -1,4 +1,4 @@
-"""Compose the operator API and the locally scoped OCPP gateway."""
+"""Compose the HTTP API and the locally scoped OCPP gateway."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager

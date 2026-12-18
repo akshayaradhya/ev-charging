@@ -105,7 +105,7 @@ def list_sessions(
     station_id: UUID,
     state: Annotated[
         Literal["active", "completed"] | None,
-        Query(description="Filter by authoritative session state."),
+        Query(description="Filter by session state."),
     ] = None,
     before_transaction_id: Annotated[
         int | None,

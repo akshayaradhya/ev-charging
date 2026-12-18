@@ -1,4 +1,4 @@
-"""Preserve session authorization decisions in the activity projection."""
+"""Preserve charging permission decisions in the activity projection."""
 
 from alembic import op
 
