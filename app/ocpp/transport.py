@@ -13,7 +13,7 @@ from common.logging import log_event
 logger: logging.Logger = logging.getLogger("ev.gateway")
 router: APIRouter = APIRouter()
 
-# Safe only with one event loop and one process; see docs/first-slice.md.
+# Safe only with one event loop and one process.
 connections: set[str] = set()
 
 
