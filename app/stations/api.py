@@ -1,4 +1,4 @@
-"""Operator endpoints for station registration and observations."""
+"""HTTP endpoints for station registration and observations."""
 
 from typing import Annotated, Any
 from uuid import UUID, uuid4

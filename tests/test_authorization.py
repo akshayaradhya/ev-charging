@@ -22,7 +22,7 @@ from tests.test_end_to_end import free_port, start_server, stop_server
 
 
 def test_tag_state_and_session_transaction(isolated_database: str) -> None:
-    """An authorized start serializes with disabling and remains stoppable afterward."""
+    """An accepted start serializes with disabling and remains stoppable afterward."""
     migrate(service="session")
     data: StartSession = StartSession(
         station_id=uuid4(),
@@ -92,7 +92,7 @@ def test_ocpp_rejects_unknown_tag_then_accepts_active_tag(isolated_database: str
         station_id: str = registration.json()["id"]
 
         async def exchange() -> None:
-            """Exercise authorization over the wire without the simulator's assumptions."""
+            """Exercise the OCPP permission check without the simulator's assumptions."""
             async with websockets.connect(
                 uri=f"ws://127.0.0.1:{gateway_port}/ocpp/{identity}",
                 subprotocols=[Subprotocol("ocpp1.6")],

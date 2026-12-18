@@ -69,7 +69,7 @@ def test_tag_lookup_distinguishes_upstream_errors(
 def test_tag_lookup_returns_same_decision_at_both_boundaries(
     monkeypatch: pytest.MonkeyPatch, active: bool
 ) -> None:
-    """The operator API and OCPP authorization use the same validated response."""
+    """The HTTP API and OCPP permission check use the same validated response."""
     original: type[httpx.AsyncClient] = httpx.AsyncClient
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -89,7 +89,7 @@ def test_tag_lookup_returns_same_decision_at_both_boundaries(
 def test_invalid_tag_response_is_rejected_at_both_boundaries(
     monkeypatch: pytest.MonkeyPatch, status: int
 ) -> None:
-    """Malformed success and upstream errors never become authorization decisions."""
+    """Malformed success and upstream errors never become permission decisions."""
     original: type[httpx.AsyncClient] = httpx.AsyncClient
 
     def client_factory(**kwargs: Any) -> httpx.AsyncClient:

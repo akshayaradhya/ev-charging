@@ -1,4 +1,4 @@
-"""Operator endpoints that proxy authoritative session views."""
+"""HTTP endpoints that proxy session views."""
 
 from typing import Annotated, Literal
 from uuid import UUID
@@ -69,7 +69,7 @@ async def get_charging_tag(
 
 @router.get(path="/sessions/{transaction_id}", response_model=SessionObservation)
 async def get_session(transaction_id: int) -> SessionObservation:
-    """Proxy the authoritative session view to an operator."""
+    """Proxy the session view to a user."""
     try:
         async with httpx.AsyncClient(
             base_url=SESSION_SERVICE_URL, timeout=SESSION_REQUEST_TIMEOUT_SECONDS
@@ -97,7 +97,7 @@ async def list_sessions(
     station_id: UUID,
     state: Annotated[
         Literal["active", "completed"] | None,
-        Query(description="Filter by authoritative session state."),
+        Query(description="Filter by session state."),
     ] = None,
     before_transaction_id: Annotated[
         int | None,

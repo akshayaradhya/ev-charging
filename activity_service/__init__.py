@@ -1,1 +1,1 @@
-"""Operator-facing projection of session lifecycle events."""
+"""Activity projection of session lifecycle events."""

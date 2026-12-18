@@ -119,7 +119,7 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
     async def start_transaction(
         self, connector_id: int, id_tag: str, meter_start: int, timestamp: str, **kwargs: Any
     ) -> Any:
-        """Return authorization and a transaction ID after the session decision."""
+        """Return the charging permission decision and transaction ID for the start."""
         station_id: UUID = await self.resolve_station_id(connector_id=connector_id)
         result: SessionObservation = await session_request(
             method="POST",
@@ -219,5 +219,5 @@ class Charger(ChargePoint):  # type: ignore[misc]  # OCPP is untyped.
             transaction_id=transaction_id,
             operation=SessionOperation.STOP,
         )
-        # The stop is a device report, not a new authorization decision.
+        # The stop is a device report, not a new charging permission decision.
         return call_result.StopTransaction()

@@ -20,7 +20,7 @@ from migrations.runner import migrate
 from tests.test_end_to_end import free_port, start_server, stop_server
 
 
-def test_operator_investigates_disconnect(
+def test_user_investigates_disconnect(
     isolated_database: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A real charger disconnect leaves the session active and its events discoverable."""

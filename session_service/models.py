@@ -99,7 +99,7 @@ class ReadingView(BaseModel):
 
 
 class SessionView(BaseModel):
-    """Authoritative session details; energy is available after completion."""
+    """Session details; energy is available after completion."""
 
     id: UUID
     transaction_id: int

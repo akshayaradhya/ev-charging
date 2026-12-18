@@ -210,7 +210,7 @@ def stop(
 
 
 def get_session(transaction_id: int) -> SessionView:
-    """Return an authoritative session by its OCPP transaction ID."""
+    """Return a session by its OCPP transaction ID."""
     with connect() as conn:
         row: dict[str, Any] | None = conn.execute(
             query="SELECT * FROM charging_sessions WHERE transaction_id = %s",

@@ -24,7 +24,7 @@ SESSION_REQUEST_ATTEMPTS: int = 2
 
 
 class SessionOperation(StrEnum):
-    """Gateway operations that change an authoritative session."""
+    """Gateway operations that change a session."""
 
     START = "start"
     READINGS = "readings"
@@ -75,7 +75,7 @@ async def authorize_tag(id_tag: str) -> bool:
 
 
 def validate_start_response(result: SessionObservation, payload: dict[str, Any]) -> None:
-    """Check the reported start and its authorization decision."""
+    """Check the reported start and its charging permission decision."""
     if (
         result.authorization_status == "not_checked"
         or result.started_at != TIMESTAMP.validate_python(payload["started_at"])

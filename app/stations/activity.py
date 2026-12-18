@@ -1,4 +1,4 @@
-"""Proxy the station activity projection through the operator API."""
+"""Proxy the station activity projection through the HTTP API."""
 
 import os
 from uuid import UUID

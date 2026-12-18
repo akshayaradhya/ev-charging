@@ -1,4 +1,4 @@
-"""Operator API contracts for station registration and observations."""
+"""HTTP API contracts for station registration and observations."""
 
 from datetime import datetime
 from typing import Literal
@@ -10,7 +10,7 @@ from common.limits import POSTGRES_INTEGER_MAX
 
 
 class Registration(BaseModel):
-    """Operator-supplied OCPP identity and physical connector numbers."""
+    """User-supplied OCPP identity and physical connector numbers."""
 
     ocpp_identity: str = Field(
         min_length=1,
@@ -76,7 +76,7 @@ class StationPage(BaseModel):
 
 
 class ActivityObservation(BaseModel):
-    """A processed activity event; it may lag the authoritative source."""
+    """A processed activity event; it may lag the recorded station or session state."""
 
     event_id: UUID = Field(description="Stable event identifier.")
     event_type: Literal[
