@@ -34,7 +34,7 @@ class Registration(BaseModel):
 class RegisteredStation(Registration):
     """Station OCPP identity and connector numbers returned after a successful registration."""
 
-    id: UUID = Field(description="Platform-assigned stable station identifier.")
+    id: UUID = Field(description="Stable station identifier.")
 
 
 class ConnectorObservation(BaseModel):
@@ -46,13 +46,13 @@ class ConnectorObservation(BaseModel):
     )
     error_code: str | None = Field(description="Error code accompanying the last status report.")
     device_timestamp: datetime | None = Field(description="Charger observation time, if provided.")
-    received_at: datetime | None = Field(description="Time the platform received the last report.")
+    received_at: datetime | None = Field(description="Time the gateway received the last report.")
 
 
 class StationObservation(BaseModel):
     """Persisted registration and last-known observations; these may be stale."""
 
-    id: UUID = Field(description="Platform-assigned station identifier.")
+    id: UUID = Field(description="Station identifier.")
     ocpp_identity: str = Field(description="Registered OCPP charger identity.")
     boot_at: datetime | None = Field(description="Time of the last accepted boot.")
     connection_state: Literal["unknown", "connected", "disconnected"] = Field(
@@ -67,7 +67,7 @@ class StationObservation(BaseModel):
 
 
 class StationPage(BaseModel):
-    """A page of station observations ordered by platform UUID."""
+    """A page of station observations ordered by station UUID."""
 
     stations: list[StationObservation] = Field(description="Stations in the current page.")
     next_after: UUID | None = Field(
@@ -89,7 +89,7 @@ class ActivityObservation(BaseModel):
     source: Literal["session-service", "station-gateway"] = Field(description="Event owner.")
     session_id: UUID | None = Field(description="Session identifier for session events.")
     transaction_id: int | None = Field(description="OCPP transaction ID for session events.")
-    station_id: UUID = Field(description="Platform station identifier.")
+    station_id: UUID = Field(description="Station identifier.")
     connector_id: int | None = Field(description="Connector number when applicable.")
     occurred_at: datetime = Field(description="Time the source recorded the event.")
     recorded_at: datetime = Field(description="Time the activity service recorded the event.")

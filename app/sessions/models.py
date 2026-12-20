@@ -40,9 +40,9 @@ class ReadingObservation(BaseModel):
 class SessionObservation(BaseModel):
     """A session returned by the session service."""
 
-    id: UUID = Field(description="Platform session identifier.")
+    id: UUID = Field(description="Session identifier.")
     transaction_id: int = Field(strict=True, gt=0, description="OCPP transaction identifier.")
-    station_id: UUID = Field(description="Platform station identifier.")
+    station_id: UUID = Field(description="Station identifier.")
     connector_id: int = Field(strict=True, gt=0, description="Physical connector number.")
     state: Literal["active", "completed"] = Field(description="Session state.")
     authorization_status: Literal["accepted", "invalid", "not_checked"] = Field(

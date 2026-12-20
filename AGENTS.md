@@ -5,7 +5,7 @@ Read the README, `pyproject.toml` and relevant implementation before making chan
 ## Architecture and contracts
 
 - The gateway owns station data, the session service owns charging sessions and the activity service owns its derived view. Access another service's data through its API or events, not its tables. Keep service layouts consistent where responsibilities overlap.
-- Distinguish charger reports, connection observations and session state recorded by the session service, including device and platform timestamps. Check OCPP behavior against the installed schema or an authoritative specification; do not claim unverified interoperability.
+- Distinguish charger reports, connection observations and session state recorded by the session service, including device and service timestamps. Check OCPP behavior against the installed schema or an authoritative specification; do not claim unverified interoperability.
 - Enforce cross-process invariants with database constraints or transactions. A timeout, lost response or invalid response does not prove a state-changing operation failed. Keep idempotency records atomic with their mutations and test uncertain and concurrent outcomes.
 - Preserve outbox transaction and consumer acknowledgement boundaries. Account for duplicate delivery and distinguish the asynchronous activity view from session state recorded by the session service. Consider existing data, queued events and stored retry responses when changing contracts.
 - Change schemas through service-owned versioned migrations. Test applicable upgrades and data preservation; document behavior and limitations when persistence, retries, deployments or external contracts change.
