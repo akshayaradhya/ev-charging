@@ -1,10 +1,10 @@
-# EV Charging Platform
+# EV Charging
 
-A Python backend for registering charging stations and recording charging sessions. Simulated EV chargers connect over WebSocket using the OCPP 1.6 communication protocol to send connector status, meter readings, charging session starts and charging session stops. An HTTP API exposes charging station state, charging sessions and activity.
+A Python backend application for managing charging stations and recording charging sessions. Simulated EV chargers connect over WebSocket using the OCPP 1.6 communication protocol to send connector status, meter readings, charging session starts and charging session stops. An HTTP API exposes charging station state, charging sessions and activity.
 
 ## Architecture
 
-The platform consists of a gateway, a session service and an activity service. The gateway communicates with EV chargers and exposes the HTTP API. The session service manages charging sessions, while the activity service provides a view of station events.
+The application consists of a gateway, a session service and an activity service. The gateway communicates with EV chargers and exposes the HTTP API. The session service manages charging sessions, while the activity service provides a view of station events.
 
 - **Gateway** — accepts charger connections, manages the charging station registry and exposes the HTTP API.
 - **Session service** — records charging sessions, meter readings and charging permission decisions.
@@ -35,7 +35,7 @@ flowchart LR
     Activity -->|reads| ActivityData
 ```
 
-## Workflows
+## Overview
 
 ### Register a charging station
 

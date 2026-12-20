@@ -37,17 +37,17 @@ jobs:
       - name: Build and load images
         shell: bash
         run: |
-          docker build -t ev-charging-platform:local .
+          docker build -t ev-charging:local .
           docker pull postgres:16
           docker pull rabbitmq:3.13-alpine
-          # Import the runner's platform only; kind's all-platform import can reference
+          # Import the runner's architecture only; kind's multi-architecture import can reference
           # manifests that are absent from Docker's containerd image store.
-          for image in ev-charging-platform:local postgres:16 rabbitmq:3.13-alpine; do
+          for image in ev-charging:local postgres:16 rabbitmq:3.13-alpine; do
             docker image save --platform linux/amd64 "$image" | \
               docker exec --privileged -i ev-charging-control-plane \
                 ctr --namespace=k8s.io images import --digests --snapshotter=overlayfs -
           done
-      - name: Deploy and exercise the local platform
+      - name: Run the Kubernetes smoke test
         env:
           KUBE_CONTEXT: kind-ev-charging
         run: |

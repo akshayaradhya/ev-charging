@@ -8,8 +8,8 @@ These commands create a cluster named `ev-charging` and change the current Kuber
 
 ```sh
 kind create cluster --name ev-charging
-docker build -t ev-charging-platform:local .
-kind load docker-image ev-charging-platform:local --name ev-charging
+docker build -t ev-charging:local .
+kind load docker-image ev-charging:local --name ev-charging
 docker pull postgres:16
 docker pull rabbitmq:3.13-alpine
 kind load docker-image postgres:16 rabbitmq:3.13-alpine --name ev-charging
