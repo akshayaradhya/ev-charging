@@ -39,7 +39,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
       - name: app
-        image: ev-charging:local
+        image: ev-charging-backend:local
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 8000
@@ -86,7 +86,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
       - name: session
-        image: ev-charging:local
+        image: ev-charging-backend:local
         imagePullPolicy: IfNotPresent
         command:
         - uvicorn
@@ -141,7 +141,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
       - name: activity
-        image: ev-charging:local
+        image: ev-charging-backend:local
         imagePullPolicy: IfNotPresent
         command:
         - uvicorn
@@ -184,7 +184,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
       - name: publisher
-        image: ev-charging:local
+        image: ev-charging-backend:local
         imagePullPolicy: IfNotPresent
         command:
         - python
@@ -216,7 +216,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
       - name: station-publisher
-        image: ev-charging:local
+        image: ev-charging-backend:local
         imagePullPolicy: IfNotPresent
         command:
         - python
@@ -248,7 +248,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
       - name: activity-consumer
-        image: ev-charging:local
+        image: ev-charging-backend:local
         imagePullPolicy: IfNotPresent
         command:
         - python

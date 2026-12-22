@@ -3,7 +3,7 @@
 set -euo pipefail
 : "${KUBE_CONTEXT:?Set KUBE_CONTEXT to the disposable local cluster context}"
 kubectl_bin="${KUBECTL:-kubectl}"
-namespace="ev-charging-local"
+namespace="ev-charging-backend-local"
 kube=("$kubectl_bin" --context "$KUBE_CONTEXT" -n "$namespace")
 for workload in deployment/db deployment/rabbitmq deployment/session deployment/activity \
     statefulset/app deployment/publisher deployment/station-publisher deployment/activity-consumer; do

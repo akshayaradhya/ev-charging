@@ -1,6 +1,6 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: ev-charging-local
+namespace: ev-charging-backend-local
 resources:
   - namespace.yaml
   - config.yaml
