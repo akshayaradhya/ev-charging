@@ -22,6 +22,21 @@ def request(path: str, data: dict[str, Any] | None = None) -> Any:
     return result
 
 
+def wait_for_gateway() -> None:
+    """Wait for the gateway Service to accept requests after its Pod is ready."""
+    deadline: float = time.monotonic() + 60
+    while True:
+        try:
+            request(path="/health/ready")
+            return
+        except (HTTPError, URLError) as exc:
+            if isinstance(exc, HTTPError) and exc.code != 503:
+                raise
+            if time.monotonic() >= deadline:
+                raise TimeoutError("gateway Service did not become ready") from exc
+        time.sleep(1)
+
+
 def wait_for_activity(station_id: str, completed: bool) -> None:
     """Wait for the asynchronous projection and the recorded socket close."""
     required: set[str] = {
@@ -132,6 +147,7 @@ def main() -> None:
     if args.verify_transaction is not None:
         verify_completed(transaction_id=args.verify_transaction)
         return
+    wait_for_gateway()
     try:
         existing: dict[str, Any] = request(path="/charging-tags?id_tag=DEMO")
         version: int = existing["version"]
