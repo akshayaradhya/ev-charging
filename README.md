@@ -1,4 +1,4 @@
-# EV Charging Backend
+# EV Charging System
 
 A Python backend application for managing charging stations and recording charging sessions. Simulated EV chargers connect over WebSocket using the OCPP 1.6 communication protocol to send connector status, meter readings, charging session starts and charging session stops. An HTTP API exposes charging station state, charging sessions and activity.
 
