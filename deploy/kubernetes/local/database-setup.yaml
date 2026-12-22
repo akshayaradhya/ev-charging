@@ -9,7 +9,7 @@ spec:
       restartPolicy: OnFailure
       containers:
       - name: database-setup
-        image: ev-charging-backend:local
+        image: ev-charging-system:local
         imagePullPolicy: IfNotPresent
         command: ["python", "-m", "migrations.bootstrap", "--rotate-passwords"]
         env:
