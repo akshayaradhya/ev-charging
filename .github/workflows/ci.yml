@@ -31,34 +31,34 @@ jobs:
       - name: Create local kind cluster
         uses: helm/kind-action@a1b0e391336a6ee6713a0583f8c6240d70863de3 # v1.12.0
         with:
-          cluster_name: ev-charging
+          cluster_name: ev-charging-backend
           version: v0.27.0
           kubectl_version: v1.32.3
       - name: Build and load images
         shell: bash
         run: |
-          docker build -t ev-charging:local .
+          docker build -t ev-charging-backend:local .
           docker pull postgres:16
           docker pull rabbitmq:3.13-alpine
           # Import the runner's architecture only; kind's multi-architecture import can reference
           # manifests that are absent from Docker's containerd image store.
-          for image in ev-charging:local postgres:16 rabbitmq:3.13-alpine; do
+          for image in ev-charging-backend:local postgres:16 rabbitmq:3.13-alpine; do
             docker image save --platform linux/amd64 "$image" | \
-              docker exec --privileged -i ev-charging-control-plane \
+              docker exec --privileged -i ev-charging-backend-control-plane \
                 ctr --namespace=k8s.io images import --digests --snapshotter=overlayfs -
           done
       - name: Run the Kubernetes smoke test
         env:
-          KUBE_CONTEXT: kind-ev-charging
+          KUBE_CONTEXT: kind-ev-charging-backend
         run: |
           kubectl --context "$KUBE_CONTEXT" apply -f deploy/kubernetes/local/namespace.yaml
-          kubectl --context "$KUBE_CONTEXT" -n ev-charging-local apply -f deploy/kubernetes/local/dependencies.yaml
-          kubectl --context "$KUBE_CONTEXT" -n ev-charging-local apply -f deploy/kubernetes/local/database-setup.yaml
-          kubectl --context "$KUBE_CONTEXT" -n ev-charging-local wait --for=condition=complete job/database-ownership --timeout=180s
+          kubectl --context "$KUBE_CONTEXT" -n ev-charging-backend-local apply -f deploy/kubernetes/local/dependencies.yaml
+          kubectl --context "$KUBE_CONTEXT" -n ev-charging-backend-local apply -f deploy/kubernetes/local/database-setup.yaml
+          kubectl --context "$KUBE_CONTEXT" -n ev-charging-backend-local wait --for=condition=complete job/database-ownership --timeout=180s
           kubectl --context "$KUBE_CONTEXT" apply -k deploy/kubernetes/local
           tests/kubernetes-smoke.sh
       - name: Show diagnostic state on failure
         if: failure()
         run: |
-          kubectl --context kind-ev-charging -n ev-charging-local get pods,pvc
-          kubectl --context kind-ev-charging -n ev-charging-local get events --sort-by=.lastTimestamp
+          kubectl --context kind-ev-charging-backend -n ev-charging-backend-local get pods,pvc
+          kubectl --context kind-ev-charging-backend -n ev-charging-backend-local get events --sort-by=.lastTimestamp

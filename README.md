@@ -1,4 +1,4 @@
-# EV Charging
+# EV Charging Backend
 
 A Python backend application for managing charging stations and recording charging sessions. Simulated EV chargers connect over WebSocket using the OCPP 1.6 communication protocol to send connector status, meter readings, charging session starts and charging session stops. An HTTP API exposes charging station state, charging sessions and activity.
 
@@ -122,7 +122,7 @@ A user can query a station’s last-known state, its charging sessions and its a
 
 Prerequisites: Docker with Compose, access to the Docker daemon, `curl`, and internet access to download images and packages. The gateway uses localhost port 8000 and the activity API uses port 8002. Credentials and unencrypted traffic are for local use only.
 
-The commands below assume a new local database.
+The commands below assume a new local database. Compose derives its project name from the directory name. If you rename the directory, existing volumes from the previous project are not migrated or deleted.
 
 **1. Start the services:**
 

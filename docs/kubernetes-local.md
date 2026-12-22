@@ -4,40 +4,41 @@ Run the application in a disposable local [kind](https://kind.sigs.k8s.io/) clus
 
 ## Start the cluster
 
-These commands create a cluster named `ev-charging` and change the current Kubernetes context. Use a new cluster and check the context before applying the manifests.
+These commands create a cluster named `ev-charging-backend` and change the current Kubernetes context. Use a new cluster and check the context before applying the manifests.
+Existing clusters and their data are not migrated or deleted.
 
 ```sh
-kind create cluster --name ev-charging
-docker build -t ev-charging:local .
-kind load docker-image ev-charging:local --name ev-charging
+kind create cluster --name ev-charging-backend
+docker build -t ev-charging-backend:local .
+kind load docker-image ev-charging-backend:local --name ev-charging-backend
 docker pull postgres:16
 docker pull rabbitmq:3.13-alpine
-kind load docker-image postgres:16 rabbitmq:3.13-alpine --name ev-charging
-kubectl config current-context  # should be kind-ev-charging
+kind load docker-image postgres:16 rabbitmq:3.13-alpine --name ev-charging-backend
+kubectl config current-context  # should be kind-ev-charging-backend
 kubectl apply -f deploy/kubernetes/local/namespace.yaml
-kubectl -n ev-charging-local apply -f deploy/kubernetes/local/dependencies.yaml
-kubectl -n ev-charging-local apply -f deploy/kubernetes/local/database-setup.yaml
-kubectl -n ev-charging-local rollout status deployment/db --timeout=180s
-kubectl -n ev-charging-local rollout status deployment/rabbitmq --timeout=180s
-kubectl -n ev-charging-local wait --for=condition=complete job/database-ownership --timeout=180s
+kubectl -n ev-charging-backend-local apply -f deploy/kubernetes/local/dependencies.yaml
+kubectl -n ev-charging-backend-local apply -f deploy/kubernetes/local/database-setup.yaml
+kubectl -n ev-charging-backend-local rollout status deployment/db --timeout=180s
+kubectl -n ev-charging-backend-local rollout status deployment/rabbitmq --timeout=180s
+kubectl -n ev-charging-backend-local wait --for=condition=complete job/database-ownership --timeout=180s
 kubectl apply -k deploy/kubernetes/local
-kubectl -n ev-charging-local rollout status deployment/session --timeout=180s
-kubectl -n ev-charging-local rollout status deployment/activity --timeout=180s
-kubectl -n ev-charging-local rollout status statefulset/app --timeout=180s
-kubectl -n ev-charging-local rollout status deployment/publisher --timeout=180s
-kubectl -n ev-charging-local rollout status deployment/station-publisher --timeout=180s
-kubectl -n ev-charging-local rollout status deployment/activity-consumer --timeout=180s
+kubectl -n ev-charging-backend-local rollout status deployment/session --timeout=180s
+kubectl -n ev-charging-backend-local rollout status deployment/activity --timeout=180s
+kubectl -n ev-charging-backend-local rollout status statefulset/app --timeout=180s
+kubectl -n ev-charging-backend-local rollout status deployment/publisher --timeout=180s
+kubectl -n ev-charging-backend-local rollout status deployment/station-publisher --timeout=180s
+kubectl -n ev-charging-backend-local rollout status deployment/activity-consumer --timeout=180s
 ```
 
-The database setup job creates the service roles before the application starts. If it fails, inspect `kubectl -n ev-charging-local logs job/database-ownership`.
+The database setup job creates the service roles before the application starts. If it fails, inspect `kubectl -n ev-charging-backend-local logs job/database-ownership`.
 
 ## Run a charging session
 
-In a separate terminal, check that `kubectl` is available and uses the `kind-ev-charging` context, then leave this port forward running:
+In a separate terminal, check that `kubectl` is available and uses the `kind-ev-charging-backend` context, then leave this port forward running:
 
 ```sh
 kubectl config current-context
-kubectl -n ev-charging-local port-forward --address 127.0.0.1 service/app 8000:8000
+kubectl -n ev-charging-backend-local port-forward --address 127.0.0.1 service/app 8000:8000
 ```
 
 In the first terminal, register a station and activate the simulator's charging identifier. These commands assume a new local database.
@@ -59,7 +60,7 @@ curl -fsS -X PUT http://127.0.0.1:8000/charging-tags \
 Run the simulator:
 
 ```sh
-kubectl -n ev-charging-local exec statefulset/app -- \
+kubectl -n ev-charging-backend-local exec statefulset/app -- \
   python -m app.simulator --url ws://app:8000/ocpp --ocpp-identity k8s-demo-1 --hold 0 --session
 ```
 
@@ -74,16 +75,16 @@ If `DEMO` already exists, query it with `curl -fsS 'http://127.0.0.1:8000/chargi
 ## Inspect and test
 
 ```sh
-kubectl -n ev-charging-local get pods,pvc
-kubectl -n ev-charging-local logs statefulset/app
-kubectl -n ev-charging-local logs deployment/session
-kubectl -n ev-charging-local logs deployment/activity-consumer
+kubectl -n ev-charging-backend-local get pods,pvc
+kubectl -n ev-charging-backend-local logs statefulset/app
+kubectl -n ev-charging-backend-local logs deployment/session
+kubectl -n ev-charging-backend-local logs deployment/activity-consumer
 ```
 
 To run the Kubernetes smoke test, use a disposable cluster. The test creates records and restarts the session service:
 
 ```sh
-KUBE_CONTEXT=kind-ev-charging tests/kubernetes-smoke.sh
+KUBE_CONTEXT=kind-ev-charging-backend tests/kubernetes-smoke.sh
 ```
 
 ## Teardown
@@ -91,7 +92,7 @@ KUBE_CONTEXT=kind-ev-charging tests/kubernetes-smoke.sh
 When the cluster and its data are no longer needed, delete it:
 
 ```sh
-kind delete cluster --name ev-charging
+kind delete cluster --name ev-charging-backend
 ```
 
 This deletes the cluster and its local storage, including the demo database and queued events.
