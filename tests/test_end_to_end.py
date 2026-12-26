@@ -7,7 +7,7 @@ import socket
 import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import Any
 from uuid import uuid4
@@ -15,7 +15,7 @@ from uuid import uuid4
 import httpx
 import pytest
 import websockets
-from ocpp.v16 import ChargePoint, call
+from ocpp.v16 import ChargePoint, call, call_result
 from psycopg.types.json import Jsonb
 from websockets.datastructures import Headers
 from websockets.exceptions import InvalidStatusCode
@@ -346,6 +346,116 @@ def test_offline_reading_and_stop_are_reported_after_reconnect(isolated_database
         if simulator is not None and simulator.poll() is None:
             simulator.kill()
             simulator.communicate(timeout=10)
+        if gateway is not None:
+            stop_server(process=gateway)
+        stop_server(process=service)
+
+
+def test_multiple_ocpp_readings_are_available_in_session(isolated_database: str) -> None:
+    """Expose each accepted OCPP reading and its timestamps through the gateway."""
+    gateway_port: int = free_port()
+    session_port: int = free_port()
+    gateway_url: str = f"http://127.0.0.1:{gateway_port}"
+    session_url: str = f"http://127.0.0.1:{session_port}"
+    identity: str = f"readings-{uuid4().hex}"
+    service: subprocess.Popen[bytes] = start_server(
+        port=session_port, module="session_service.main:app"
+    )
+    gateway: subprocess.Popen[bytes] | None = None
+    try:
+        gateway = start_server(port=gateway_port, session_url=session_url)
+        registration: httpx.Response = httpx.post(
+            url=f"{gateway_url}/stations", json={"ocpp_identity": identity, "connectors": [1]}
+        )
+        assert registration.status_code == 201, registration.text
+        station_id: str = registration.json()["id"]
+
+        async def exchange() -> None:
+            """Send three readings while keeping the charger connected."""
+            async with websockets.connect(
+                uri=f"ws://127.0.0.1:{gateway_port}/ocpp/{identity}",
+                subprotocols=[Subprotocol("ocpp1.6")],
+            ) as connection:
+                charger: ChargePoint = ChargePoint(id=identity, connection=connection)
+                reader: asyncio.Task[None] = asyncio.create_task(coro=charger.start())
+                try:
+                    boot: object = await charger.call(
+                        payload=call.BootNotification(
+                            charge_point_vendor="Test", charge_point_model="Test"
+                        ),
+                        suppress=False,
+                    )
+                    assert isinstance(boot, call_result.BootNotification)
+                    assert boot.status == "Accepted"
+                    start: object = await charger.call(
+                        payload=call.StartTransaction(
+                            connector_id=1,
+                            id_tag="DEMO",
+                            meter_start=10_000,
+                            timestamp="2026-01-01T00:00:00Z",
+                        ),
+                        suppress=False,
+                    )
+                    assert isinstance(start, call_result.StartTransaction)
+                    assert start.id_tag_info["status"] == "Accepted"
+                    expected: list[tuple[str, int]] = [
+                        ("2026-01-01T00:00:01Z", 10_005),
+                        ("2026-01-01T00:00:02Z", 10_010),
+                        ("2026-01-01T00:00:03Z", 10_015),
+                    ]
+                    receipt_windows: list[tuple[datetime, datetime]] = []
+                    for observed_at, energy_wh in expected:
+                        before: datetime = datetime.now(UTC)
+                        result: object = await charger.call(
+                            payload=call.MeterValues(
+                                connector_id=1,
+                                transaction_id=start.transaction_id,
+                                meter_value=[
+                                    {
+                                        "timestamp": observed_at,
+                                        "sampled_value": [
+                                            {
+                                                "value": str(energy_wh),
+                                                "measurand": "Energy.Active.Import.Register",
+                                                "unit": "Wh",
+                                            }
+                                        ],
+                                    }
+                                ],
+                            ),
+                            suppress=False,
+                        )
+                        after: datetime = datetime.now(UTC)
+                        assert isinstance(result, call_result.MeterValues)
+                        receipt_windows.append((before, after))
+
+                    response: httpx.Response = httpx.get(
+                        url=f"{gateway_url}/sessions/{start.transaction_id}"
+                    )
+                    assert response.status_code == 200, response.text
+                    session: dict[str, Any] = response.json()
+                    assert session["station_id"] == station_id
+                    assert session["connector_id"] == 1
+                    assert session["state"] == "active"
+                    assert session["stopped_at"] is None
+                    readings: list[dict[str, Any]] = session["readings"]
+                    assert len(readings) == len(expected)
+                    for reading, (observed_at, energy_wh), (before, after) in zip(
+                        readings, expected, receipt_windows, strict=True
+                    ):
+                        assert reading["energy_wh"] == energy_wh
+                        assert datetime.fromisoformat(reading["observed_at"]) == (
+                            datetime.fromisoformat(observed_at)
+                        )
+                        received_at: datetime = datetime.fromisoformat(reading["received_at"])
+                        assert received_at.utcoffset() is not None
+                        assert before <= received_at <= after
+                finally:
+                    reader.cancel()
+                    await asyncio.gather(reader, return_exceptions=True)
+
+        asyncio.run(main=exchange())
+    finally:
         if gateway is not None:
             stop_server(process=gateway)
         stop_server(process=service)
